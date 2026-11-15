@@ -1,10 +1,17 @@
+<script lang="ts">
+import { ref } from 'vue'
+// 펼친 신청자 명단 (모임 id). 모듈 범위라 상세에 다녀와도 그대로고, 새로고침하면 접힌다. 주소에는 넣지 않는다.
+const open = ref(new Set<number>())
+</script>
+
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
+import { useAuth } from '../auth'
 import StatusBadge from '../components/StatusBadge.vue'
 import { attendanceMark, dayNum, headcount, month as monthLabel, monthHeading, over, shortDate, thisMonth, time, weekday } from '../format'
-import type { EventSummary } from '../types'
+import type { EventSummary, MonthEvent } from '../types'
 
 // 위: 다가오는 모임
 const events = ref<EventSummary[]>([])
@@ -27,19 +34,21 @@ const groups = computed(() => {
   return out
 })
 
-// 아래: 지난 모임 달력. 달마다 ?month=로 그 달만 받는다.
+// 아래: 모임 달력 (지난 모임과 예정 모임 모두). 달마다 ?month=로 그 달만 받는다.
 // 보던 달·고른 날은 주소(?month=YYYY-MM&day=YYYY-MM-DD)에 둔다. 상세에서 돌아와도 그대로다.
 const route = useRoute()
 const router = useRouter()
 const now = thisMonth()
-// 형식이 틀리거나 이번 달보다 뒤면 이번 달
+const MIN = '1900-01'
+const MAX = '9998-12' // 계약의 형식 범위
+// 형식이 틀리거나 범위 밖이면 이번 달
 const month = computed(() => {
   const m = route.query.month
-  return typeof m === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(m) && m >= '1900-01' && m <= now ? m : now
+  return typeof m === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(m) && m >= MIN && m <= MAX ? m : now
 })
-const past = ref<EventSummary[]>([])
-const pastLoading = ref(true)
-const pastError = ref('')
+const monthEvents = ref<MonthEvent[]>([])
+const monthLoading = ref(true)
+const monthError = ref('')
 
 // 주소만 바꾼다 (기록을 쌓지 않음). 이번 달이면 month를 생략한다.
 const go = (m: string, day = '') =>
@@ -57,15 +66,15 @@ watch(
     // 달을 빨리 넘기면 늦게 온 이전 달 응답은 버린다.
     let stale = false
     onCleanup(() => (stale = true))
-    pastLoading.value = true
-    pastError.value = ''
+    monthLoading.value = true
+    monthError.value = ''
     try {
-      const list = await api<EventSummary[]>(`/api/events?month=${m}`)
-      if (!stale) past.value = list
+      const list = await api<MonthEvent[]>(`/api/events?month=${m}`)
+      if (!stale) monthEvents.value = list
     } catch (e) {
-      if (!stale) pastError.value = (e as Error).message
+      if (!stale) monthError.value = (e as Error).message
     } finally {
-      if (!stale) pastLoading.value = false
+      if (!stale) monthLoading.value = false
     }
   },
   { immediate: true },
@@ -73,8 +82,8 @@ watch(
 
 // 서버가 서울 시각으로 보낸 starts_at의 앞 10자로 날짜를 묶는다.
 const byDay = computed(() => {
-  const map = new Map<string, EventSummary[]>()
-  for (const e of past.value) {
+  const map = new Map<string, MonthEvent[]>()
+  for (const e of monthEvents.value) {
     const k = e.starts_at.slice(0, 10)
     map.set(k, [...(map.get(k) ?? []), e])
   }
@@ -92,10 +101,24 @@ const cells = computed(() => {
     ...Array.from({ length: days }, (_, i) => {
       const key = `${month.value}-${String(i + 1).padStart(2, '0')}`
       const list = byDay.value.get(key)
-      return { day: i + 1, key, has: !!list, present: !!list?.some((e) => e.my_attendance === 'present') }
+      // 출석 > 이미 시작한 모임 있음 > 모두 시작 전
+      const kind = !list ? '' : list.some((e) => e.my_attendance === 'present') ? 'present' : list.some(started) ? 'past' : 'planned'
+      return { day: i + 1, key, kind }
     }),
   ]
 })
+
+// starts_at에 시차가 붙어 오므로 그대로 지금과 비교한다.
+const started = (e: EventSummary) => Date.parse(e.starts_at) <= Date.now()
+const kindLabel: Record<string, string> = { present: '출석한 날', past: '모임이 있던 날', planned: '예정된 모임' }
+const kindClass: Record<string, string> = {
+  present: 'bg-accent font-bold text-white',
+  past: 'font-semibold text-accent-ink',
+  planned: 'border-dashed font-semibold text-accent-ink',
+}
+
+const toggle = (id: number) => (open.value.has(id) ? open.value.delete(id) : open.value.add(id))
+const me = useAuth().user?.name
 
 // 고른 날: 그 달이 아니거나 모임 없는 날이면 무시
 const picked = computed(() => {
@@ -143,56 +166,72 @@ const navBtn = 'flex size-11 items-center justify-center rounded-xl text-ink dis
       </template>
     </section>
 
-    <section aria-labelledby="past-title" class="flex flex-col gap-3">
-      <h2 id="past-title" :class="h2">지난 모임</h2>
+    <section aria-labelledby="calendar-title" class="flex flex-col gap-3">
+      <h2 id="calendar-title" :class="h2">모임 달력</h2>
       <div class="rounded-2xl border border-line bg-surface p-3">
         <div class="flex items-center justify-between">
-          <button type="button" :class="navBtn" aria-label="이전 달" @click="shift(-1)">
+          <button type="button" :class="navBtn" aria-label="이전 달" :disabled="month <= MIN" @click="shift(-1)">
             <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6" /></svg>
           </button>
           <h3 class="text-base font-semibold" aria-live="polite">{{ monthLabel(month) }}</h3>
-          <button type="button" :class="navBtn" aria-label="다음 달" :disabled="month >= now" @click="shift(1)">
+          <button type="button" :class="navBtn" aria-label="다음 달" :disabled="month >= MAX" @click="shift(1)">
             <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg>
           </button>
         </div>
         <div aria-hidden="true" class="mt-1 grid grid-cols-7 text-center text-xs text-muted">
           <span v-for="w in '일월화수목금토'" :key="w" class="py-1">{{ w }}</span>
         </div>
-        <div class="grid grid-cols-7 text-center text-[15px] tabular-nums" :class="pastLoading && 'opacity-45'">
+        <div class="grid grid-cols-7 text-center text-[15px] tabular-nums" :class="monthLoading && 'opacity-45'">
           <template v-for="(c, i) in cells" :key="c?.key ?? `lead-${i}`">
             <span v-if="!c" />
-            <button v-else-if="c.has" type="button" :aria-pressed="picked === c.key"
-              :aria-label="`${c.day}일, ${c.present ? '출석한 날' : '모임이 있던 날'}`"
+            <button v-else-if="c.kind" type="button" :aria-pressed="picked === c.key"
+              :aria-label="`${c.day}일, ${kindLabel[c.kind]}`"
               class="flex h-11 items-center justify-center rounded-xl" :class="picked === c.key && 'bg-accent-soft'"
               @click="go(month, picked === c.key ? '' : c.key)">
               <span class="flex size-9 items-center justify-center rounded-full border-2 border-accent"
-                :class="c.present ? 'bg-accent font-bold text-white' : 'font-semibold text-accent-ink'">{{ c.day }}</span>
+                :class="kindClass[c.kind]">{{ c.day }}</span>
             </button>
             <span v-else class="flex h-11 items-center justify-center text-ink-2">{{ c.day }}</span>
           </template>
         </div>
         <ul class="mt-2 flex flex-wrap gap-x-4 gap-y-1 border-t border-line-soft px-1 pt-2.5 text-[13px] text-ink-2">
+          <li class="flex items-center gap-1.5"><span aria-hidden="true" class="size-3.5 rounded-full border-2 border-dashed border-accent" />예정된 모임</li>
           <li class="flex items-center gap-1.5"><span aria-hidden="true" class="size-3.5 rounded-full border-2 border-accent" />모임이 있던 날</li>
           <li class="flex items-center gap-1.5"><span aria-hidden="true" class="size-3.5 rounded-full border-2 border-accent bg-accent" />출석한 날</li>
         </ul>
       </div>
 
-      <p v-if="pastError" role="alert" class="text-warn">{{ pastError }}</p>
-      <p v-else-if="pastLoading" class="text-muted">불러오는 중…</p>
-      <p v-else-if="!past.length" class="text-[15px] text-muted">이 달에는 지난 모임이 없어요.</p>
+      <p v-if="monthError" role="alert" class="text-warn">{{ monthError }}</p>
+      <p v-else-if="monthLoading" class="text-muted">불러오는 중…</p>
+      <p v-else-if="!monthEvents.length" class="text-[15px] text-muted">이 달에는 모임이 없어요.</p>
       <p v-else-if="!picked" class="text-[15px] text-muted">표시된 날짜를 누르면 그날 모임을 볼 수 있어요.</p>
       <div v-else>
         <h3 class="mb-1 text-[13px] font-bold text-brand">{{ shortDate(pickedIso) }} {{ weekday(pickedIso) }}</h3>
         <div class="flex flex-col border-t border-line">
-          <RouterLink v-for="e in pickedEvents" :key="e.id" :to="`/events/${e.id}`"
-            class="flex min-h-[60px] items-center justify-between gap-3 border-b border-line-soft px-1 py-2 text-ink">
-            <span class="flex min-w-0 flex-col gap-0.5">
-              <span class="text-[15px] font-medium">{{ e.title }}</span>
-              <span class="text-[13px] text-muted">{{ time(e.starts_at) }} · {{ e.place }}</span>
-            </span>
-            <span v-if="e.my_attendance" class="shrink-0 text-[13px]" :class="markClass[e.my_attendance]">{{ attendanceMark[e.my_attendance] }}</span>
-            <span v-else class="shrink-0 text-[13px] text-muted">신청 안 함</span>
-          </RouterLink>
+          <div v-for="e in pickedEvents" :key="e.id" class="border-b border-line-soft">
+            <RouterLink :to="`/events/${e.id}`" class="flex min-h-[60px] items-center justify-between gap-3 px-1 py-2 text-ink">
+              <span class="flex min-w-0 flex-col gap-0.5">
+                <span class="text-[15px] font-medium">{{ e.title }}</span>
+                <span class="text-[13px] text-muted">{{ time(e.starts_at) }} · {{ e.place }}</span>
+              </span>
+              <span v-if="started(e) && e.my_attendance" class="shrink-0 text-[13px]" :class="markClass[e.my_attendance]">{{ attendanceMark[e.my_attendance] }}</span>
+              <StatusBadge v-else-if="!started(e) && e.my_status" />
+              <span v-else class="shrink-0 text-[13px] text-muted">신청 안 함</span>
+            </RouterLink>
+            <p v-if="!e.confirmed_count" class="px-1 pb-3 text-[13px] text-muted">신청한 사람이 없어요.</p>
+            <template v-else>
+              <button type="button" class="flex min-h-11 items-center gap-1 rounded-xl px-1 text-[13px] font-semibold text-accent-ink"
+                :aria-expanded="open.has(e.id)" :aria-controls="`attendees-${e.id}`" @click="toggle(e.id)">
+                참석 신청 {{ e.confirmed_count }}명
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                  class="transition-transform" :class="open.has(e.id) && 'rotate-180'"><path d="m6 9 6 6 6-6" /></svg>
+              </button>
+              <ul v-show="open.has(e.id)" :id="`attendees-${e.id}`" class="flex flex-wrap gap-1.5 px-1 pb-3">
+                <li v-for="(a, i) in e.attendees" :key="i" class="rounded-full px-3 py-1.5 text-sm"
+                  :class="e.my_status && a.name === me ? 'bg-ok-soft font-bold text-ok' : 'border border-line-soft bg-surface'">{{ a.name }}</li>
+              </ul>
+            </template>
+          </div>
         </div>
       </div>
     </section>

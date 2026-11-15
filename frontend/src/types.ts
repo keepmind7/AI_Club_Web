@@ -20,9 +20,13 @@ export interface EventSummary {
   my_attendance: AttendanceMark | null // 이미 시작했고 내 신청이 confirmed일 때만 값이 있다
 }
 
-export interface EventDetail extends EventSummary {
-  description: string
+// GET /api/events?month= 항목: 신청자 이름(신청 순서)까지
+export interface MonthEvent extends EventSummary {
   attendees: { name: string }[]
+}
+
+export interface EventDetail extends MonthEvent {
+  description: string
 }
 
 export type AttendanceMark = 'unknown' | 'present' | 'absent'

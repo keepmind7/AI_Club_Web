@@ -237,16 +237,24 @@ class EventTests(TestCase):
         self.register(self.c, make_event(days=3, capacity=1))
         with self.assertNumQueries(5):
             self.assertEqual(len(c.get("/api/events").json()), 3)
-        def october():
+        def october(days):  # 지난 모임과 시작 전 모임이 섞인 달
             e = Event.objects.create(title="10월", starts_at=datetime.fromisoformat("2025-10-15T19:00:00+09:00"))
-            Registration.objects.create(event=e, member=self.c, status="confirmed")
-        october()
-        with self.assertNumQueries(5):  # 달 조회도 모임 수와 무관
+            future = Event.objects.create(title="99년 10월", starts_at=datetime.fromisoformat(f"2099-10-{days}T19:00:00+09:00"))
+            for m in (self.a, self.b, self.c):
+                Registration.objects.create(event=e, member=m, status="confirmed")
+                Registration.objects.create(event=future, member=m, status="confirmed")
+        october(10)
+        # 달 조회는 신청 회원 이름까지: 세션, 사용자, 회원 + 모임, 신청, 신청 회원 (모임 수와 무관)
+        with self.assertNumQueries(6):
             self.assertEqual(len(c.get("/api/events?month=2025-10").json()), 1)
-        october()
-        october()
-        with self.assertNumQueries(5):
+        with self.assertNumQueries(6):
+            self.assertEqual(len(c.get("/api/events?month=2099-10").json()), 1)
+        october(11)
+        october(12)
+        with self.assertNumQueries(6):
             self.assertEqual(len(c.get("/api/events?month=2025-10").json()), 3)
+        with self.assertNumQueries(6):
+            self.assertEqual(len(c.get("/api/events?month=2099-10").json()), 3)
 
     def test_list_and_detail(self):
         future = make_event(days=3, title="미래")
@@ -268,23 +276,32 @@ class EventTests(TestCase):
         self.assertEqual(later.registrations.count() + past.registrations.count(), 0)
 
     def test_month_list(self):
-        """month=YYYY-MM: 그 달(서울 시각)에 이미 시작한 모임만 오름차순, 내 출석 포함."""
+        """month=YYYY-MM: 그 달(서울 시각)의 모임 전부(시작 전 포함) 오름차순, 내 출석과 신청자 이름 포함."""
         def at(text, title):
             return Event.objects.create(title=title, starts_at=datetime.fromisoformat(text))
         late = at("2025-10-20T19:00:00+09:00", "10월 하순")
         early = at("2025-10-01T00:30:00+09:00", "10월 첫날")  # UTC로는 9월 30일
         at("2025-09-30T23:30:00+09:00", "9월 말")
         at("2025-11-01T00:00:00+09:00", "11월")
+        later = at("2099-01-20T19:00:00+09:00", "시작 전 하순")
         future = at("2099-01-05T19:00:00+09:00", "시작 전")
+        Registration.objects.create(event=late, member=self.c, status="confirmed")  # 신청 순서: c, b(취소), a
+        Registration.objects.create(event=late, member=self.b, status="cancelled")
         Registration.objects.create(event=late, member=self.a, status="confirmed", attendance="present")
         Registration.objects.create(event=early, member=self.a, status="cancelled", attendance="present")
         Registration.objects.create(event=future, member=self.a, status="confirmed")
         c = client_for(self.a)
         res = c.get("/api/events?month=2025-10").json()
-        self.assertEqual([(x["title"], x["my_attendance"]) for x in res], [("10월 첫날", None), ("10월 하순", "present")])
-        self.assertEqual(c.get("/api/events?month=2099-01").json(), [])  # 시작 전 모임은 넣지 않는다
-        upcoming = c.get("/api/events").json()[0]
-        self.assertEqual((upcoming["my_status"], upcoming["my_attendance"]), ("confirmed", None))  # 시작 전
+        self.assertEqual([(x["title"], x["my_attendance"], x["attendees"]) for x in res],
+                         [("10월 첫날", None, []), ("10월 하순", "present", [{"name": "c"}, {"name": "a"}])])
+        self.assertNotIn("description", res[0])
+        res = c.get("/api/events?month=2099-01").json()  # 시작 전 모임도 넣는다
+        self.assertEqual([(x["title"], x["my_status"], x["my_attendance"], x["attendees"]) for x in res],
+                         [("시작 전", "confirmed", None, [{"name": "a"}]), ("시작 전 하순", None, None, [])])
+        upcoming = c.get("/api/events").json()
+        self.assertEqual([x["title"] for x in upcoming], ["시작 전", "시작 전 하순"])
+        self.assertTrue(all("attendees" not in x for x in upcoming))  # 기본 목록엔 이름을 넣지 않는다
+        self.assertEqual((upcoming[0]["my_status"], upcoming[0]["my_attendance"]), ("confirmed", None))  # 시작 전
         self.assertEqual(c.get(f"/api/events/{late.id}").json()["my_attendance"], "present")
         self.assertIsNone(client_for(self.b).get(f"/api/events/{late.id}").json()["my_attendance"])  # 신청 안 함
         for bad in ("2026-13", "2026-1", "abcd-ef", "2026-00", "1899-12", "２０２６-01", ""):

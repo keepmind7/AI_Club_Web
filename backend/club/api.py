@@ -94,8 +94,8 @@ def user_data(user):
     }
 
 
-def event_data(event, member, detail=False):
-    """EventSummary 또는 EventDetail. event.registrations는 member까지 prefetch해 둔다."""
+def event_data(event, member, detail=False, attendees=False):
+    """EventSummary 또는 EventDetail. attendees를 넣으면 event.registrations는 member까지 prefetch해 둔다."""
     regs = sorted((r for r in event.registrations.all() if r.status == Reg.CONFIRMED), key=lambda r: (r.applied_at, r.id))
     mine = next((r for r in regs if member and r.member_id == member.id), None)
     data = {
@@ -111,12 +111,13 @@ def event_data(event, member, detail=False):
     }
     if detail:
         data["description"] = event.description
+    if detail or attendees:
         data["attendees"] = [{"name": r.member.name} for r in regs]
     return data
 
 
 def events_qs(detail=False):
-    # 목록은 신청 수와 내 신청만 보므로 회원까지 불러오지 않는다. 신청자 이름은 상세에서만.
+    # 기본 목록은 신청 수와 내 신청만 보므로 회원까지 불러오지 않는다. 신청자 이름은 상세와 달 목록에서만.
     return Event.objects.prefetch_related("registrations__member" if detail else "registrations")
 
 
@@ -228,18 +229,17 @@ def change_password(request):
 
 @api_view(["GET"])
 def event_list(request):
-    now = timezone.now()
     month = request.query_params.get("month")
     if month is None:
-        qs = events_qs().filter(starts_at__gt=now)
-    else:  # 그 달(서울 시각)에 이미 시작한 모임. __year/__month는 settings.TIME_ZONE 기준이다.
+        qs = events_qs().filter(starts_at__gt=timezone.now())
+    else:  # 그 달(서울 시각)의 모임 전부(시작 여부 무관), 신청자 이름 포함. __year/__month는 settings.TIME_ZONE 기준이다.
         m = re.fullmatch(r"([0-9]{4})-(0[1-9]|1[0-2])", month)
         if not m or not 1900 <= int(m[1]) <= 9998:
             return error("month는 YYYY-MM 형식이어야 해요.")
-        qs = events_qs().filter(starts_at__lte=now, starts_at__year=int(m[1]), starts_at__month=int(m[2]))
+        qs = events_qs(detail=True).filter(starts_at__year=int(m[1]), starts_at__month=int(m[2]))
     qs = qs.order_by("starts_at")
     member = Member.of(request.user)
-    return Response([event_data(e, member) for e in qs])
+    return Response([event_data(e, member, attendees=month is not None) for e in qs])
 
 
 @api_view(["GET"])
