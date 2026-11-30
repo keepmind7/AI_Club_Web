@@ -12,6 +12,7 @@ from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.http import urlencode
 
+from . import ledger
 from .models import Announcement, ClubSetting, Comment, Event, Member, Post, Registration, SharedAccount, Transaction
 
 # 화면 색·문구 틀은 backend/templates/admin/ 에서 바꾼다. 여기서는 이름과 메뉴만.
@@ -397,7 +398,12 @@ class TransactionAdmin(admin.ModelAdmin):
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
         # ClubSetting.get()은 행이 없으면 만들어서, 화면을 열기만 해도 운영 설정 추가가 막힌다. 읽기만 한다.
         dues = ClubSetting.objects.filter(pk=1).values_list("monthly_dues", flat=True).first() or 0
-        context = {"monthly_dues": dues, **(extra_context or {})}
+        # 구분에서 회비를 고르면 보이는 회원×월 납부 표 (대시보드와 같은 계산). 미납 칸을 누르면 회원·달·금액을 채운다.
+        active = Member.objects.filter(status=Member.Status.ACTIVE)
+        grid = ledger.dues_grid(active, dues, ledger.dues_paid(member__status=Member.Status.ACTIVE))
+        if grid:
+            grid["rows"] = [{**r, "cells": list(zip(grid["months"], r["due"]))} for r in grid["rows"]]  # 템플릿용
+        context = {"monthly_dues": dues, "dues_grid": grid, **(extra_context or {})}
         return super().changeform_view(request, object_id, form_url, context)
 
     def save_model(self, request, obj, form, change):

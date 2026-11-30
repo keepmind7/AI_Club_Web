@@ -32,3 +32,6 @@ QA/
 .DS_Store
 Thumbs.db
 *.log
+
+# 서버 접속용 SSH 키. 경로는 저장소 폴더 기준이다 (전체 경로를 쓰면 맞지 않는다)
+*.pem

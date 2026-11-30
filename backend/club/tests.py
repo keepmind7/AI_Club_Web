@@ -683,6 +683,12 @@ class AdminPagesTests(TestCase):
                                                            "event": past.id, "dues_month": "2026-11", "memo": ""})
         self.assertEqual(res.status_code, 302)
         self.assertEqual((Transaction.objects.get().category, Transaction.objects.get().dues_month), ("venue", ""))
+        self.assertNotContains(c.get("/club-admin/club/transaction/add/"), 'id="dues-grid-admin"')  # 월 회비 0원: 표 없음
+        ClubSetting.objects.create(pk=1, monthly_dues=10000)
+        this = f"{timezone.localdate():%Y-%m}"
+        add = c.get("/club-admin/club/transaction/add/")  # 회비를 고르면 보이는 회원×월 표. 미납 칸이 입력 칸을 채운다
+        self.assertContains(add, 'id="dues-grid-admin"')
+        self.assertContains(add, f'data-month="{this}" data-due="10000"', count=2)  # 활동 회원 kim, lee의 이번 달
 
     def test_operator_checkbox_sets_superuser(self):
         user = make_member("kim").user

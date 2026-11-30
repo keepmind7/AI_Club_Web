@@ -50,6 +50,19 @@ def dues_status(member, monthly_dues=None, paid=None):
     return [(month, paid.get((member.id, month), 0) >= monthly_dues) for month in month_range(member.joined_on)]
 
 
+def dues_grid(members, monthly_dues, paid, n=12):
+    """회비 표: 최근 n달 × members. 칸은 그 달에 남은 회비(0이면 납부), 가입 전 달은 None. 월 회비가 0원이면 None.
+    paid는 dues_paid() 결과. 대시보드와 관리자 장부 입력 화면이 같이 쓴다."""
+    if not monthly_dues:
+        return None
+    months = recent_months(n)
+    return {"monthly_dues": monthly_dues, "months": months, "rows": [
+        {"member_id": m.id, "name": m.name, "due": [
+            None if month < f"{m.joined_on:%Y-%m}" else max(monthly_dues - paid.get((m.id, month), 0), 0)
+            for month in months]}
+        for m in members]}
+
+
 def counted_regs(**filters):
     """출석률에 넣는 신청: 이미 시작한 모임의 확정 신청. 기간은 event__starts_at__year/month 필터."""
     return Registration.objects.filter(status=Reg.Status.CONFIRMED, event__starts_at__lte=timezone.now(), **filters)

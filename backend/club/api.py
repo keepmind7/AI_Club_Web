@@ -489,14 +489,8 @@ def dashboard(request):
         data["attendance"].append({"member_id": m.id, "name": m.name, "total": total, "present": present,
                                    "rate": ledger.rate(present, total)})
     data["pending_signups"] = Member.objects.filter(status=Member.Status.PENDING).count()
-    # 회비 납부 표: 최근 12달 × 활동 회원. 칸은 그 달에 남은 회비(0이면 납부), 가입 전 달은 None.
-    # 위 미납 목록과 같은 paid로 계산해 질의를 늘리지 않는다. 월 회비가 0원이면 표가 없다.
-    months = ledger.recent_months(12)
-    data["dues_grid"] = {"monthly_dues": monthly_dues, "months": months, "rows": [
-        {"member_id": m.id, "name": m.name, "due": [
-            None if month < f"{m.joined_on:%Y-%m}" else max(monthly_dues - paid.get((m.id, month), 0), 0)
-            for month in months]}
-        for m in active]} if monthly_dues else None
+    # 회비 납부 표. 위 미납 목록과 같은 paid로 계산해 질의를 늘리지 않는다.
+    data["dues_grid"] = ledger.dues_grid(active, monthly_dues, paid)
     return Response(data)
 
 
