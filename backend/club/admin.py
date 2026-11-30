@@ -1,4 +1,5 @@
 from django import forms
+from django.conf import settings
 from django.apps import apps
 from django.contrib import admin, messages
 from django.contrib.admin.widgets import FilteredSelectMultiple
@@ -199,6 +200,22 @@ class ClubUserAdmin(UserAdmin):
         super().save_formset(request, form, formset, change)
         for f in formset.forms:
             apply_status_change(f)
+
+    def get_deleted_objects(self, objs, request):
+        """계정을 지울 때 '지울 수 없음' 안내에 그 계정의 글·댓글 제목이 나오면 익명 글의 작성자가 드러난다.
+        익명 글 작성자를 볼 수 없는 운영진에게는 글·댓글을 개수로만 보인다."""
+        deleted, counts, perms, protected = super().get_deleted_objects(objs, request)
+        if not sees_anonymous_authors(request.user):
+            hidden = {}
+            kept = []
+            for item in protected:
+                label = next((m._meta.verbose_name for m in (Post, Comment) if str(item).startswith(f"{m._meta.verbose_name}:")), None)
+                if label:
+                    hidden[label] = hidden.get(label, 0) + 1
+                else:
+                    kept.append(item)
+            protected = kept + [f"{label} {n}개" for label, n in hidden.items()]
+        return deleted, counts, perms, protected
 
 
 @admin.register(Member)
@@ -438,10 +455,35 @@ class AnnouncementAdmin(admin.ModelAdmin):
     search_fields = ["title", "body"]
 
 
+def sees_anonymous_authors(user):
+    """익명 글의 실제 작성자를 볼 수 있는 계정인지. .env의 ANONYMOUS_AUTHOR_VIEWERS(아이디)에 있는 계정만.
+    운영진도 기본은 회원 앱처럼 '익명'으로 본다."""
+    return user.username.lower() in {u.lower() for u in settings.ANONYMOUS_AUTHOR_VIEWERS}
+
+
+def real_author(obj):
+    """실제 작성자 '이름 (아이디)'. 볼 수 있는 계정에게만 보인다."""
+    return f"{Member.name_of(obj.author)} ({obj.author.username})" if obj and obj.author_id else "-"
+
+
 class CommentInline(admin.TabularInline):
     model = Comment
     extra = 0
-    fields = readonly_fields = ["author", "body", "created_at"]  # 운영진은 지우기만 한다
+    # 운영진은 지우기만 한다. 작성자 칸은 볼 수 있는 계정이면 실제 이름, 아니면 회원 앱과 같은 표시
+    readonly_fields = ["author_real", "author_shown", "body", "created_at"]
+
+    def get_fields(self, request, obj=None):
+        return ["author_real" if sees_anonymous_authors(request.user) else "author_shown", "body", "created_at"]
+
+    @admin.display(description="작성자")
+    def author_real(self, obj):
+        return real_author(obj)
+
+    @admin.display(description="작성자")
+    def author_shown(self, obj):
+        if obj.post.anonymous and obj.author_id == obj.post.author_id:
+            return "익명(글쓴이)"
+        return Member.name_of(obj.author)
 
     def has_add_permission(self, request, obj=None):
         return False
@@ -449,11 +491,22 @@ class CommentInline(admin.TabularInline):
 
 @admin.register(Post)
 class PostAdmin(admin.ModelAdmin):
-    list_display = ["title", "author_name", "created_at", "comment_count"]
     list_select_related = ["author__member"]
     search_fields = ["title", "body"]
-    readonly_fields = ["author", "anonymous"]  # 익명 여부는 작성자가 쓸 때 정한다
+    readonly_fields = ["author_real", "author_shown", "anonymous"]  # 익명 여부는 작성자가 쓸 때 정한다
     inlines = [CommentInline]
+
+    # 익명 글의 실제 작성자는 ANONYMOUS_AUTHOR_VIEWERS 계정만 본다 (sees_anonymous_authors). 나머지 운영진은 '익명'.
+    def get_list_display(self, request):
+        author = "author_name" if sees_anonymous_authors(request.user) else "author_shown"
+        return ["title", author, "created_at", "comment_count"]
+
+    def get_fields(self, request, obj=None):
+        return ["title", "body", "author_real" if sees_anonymous_authors(request.user) else "author_shown", "anonymous"]
+
+    @admin.display(description="작성자")
+    def author_real(self, obj):
+        return real_author(obj)
 
     def save_model(self, request, obj, form, change):
         if not change:
@@ -462,9 +515,14 @@ class PostAdmin(admin.ModelAdmin):
 
     @admin.display(description="작성자", ordering="author__member__name")
     def author_name(self, obj):
-        # 운영진은 부적절한 글을 다뤄야 해서 익명 글도 실제 작성자를 본다.
         name = Member.name_of(obj.author)
         return f"{name} (익명)" if obj.anonymous else name
+
+    @admin.display(description="작성자")  # 이름순 정렬을 두지 않는다: 정렬 위치로 익명 글 작성자를 짐작할 수 있다
+    def author_shown(self, obj):
+        if obj is None or not obj.author_id:  # 운영진이 새 글을 쓰는 화면
+            return "-"
+        return "익명" if obj.anonymous else Member.name_of(obj.author)
 
     def get_queryset(self, request):
         return super().get_queryset(request).annotate(comment_count=Count("comments"))

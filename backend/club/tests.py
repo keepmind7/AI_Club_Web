@@ -15,7 +15,7 @@ from django.core.cache import cache, caches
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import IntegrityError, connection
-from django.test import SimpleTestCase, TestCase, TransactionTestCase
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -1043,8 +1043,31 @@ class BoardTests(TestCase):
         for flag in ("true", 1, None):  # JSON true만 익명
             res = c.post("/api/posts", {"title": "실명", "body": "본문", "anonymous": flag}, format="json")
             self.assertEqual(res.json()["author"], "홍길동", flag)
-        admin = client_for(User.objects.create_superuser("root", password=PW))
-        self.assertContains(admin.get("/club-admin/club/post/"), "홍길동 (익명)")  # 관리자 화면은 실제 작성자
+        # 관리자 화면: 운영진도 '익명'으로 본다. ANONYMOUS_AUTHOR_VIEWERS에 있는 아이디만 실제 작성자를 본다
+        root = User.objects.create_superuser("root", password=PW)
+        viewer = User.objects.create_superuser("Viewer", password=PW)
+        Comment.objects.create(post_id=pk, author=self.kim.user, body="남의 댓글")
+        hong_posts = lambda: [p.title for p in Post.objects.filter(author=self.hong.user)]
+        with override_settings(ANONYMOUS_AUTHOR_VIEWERS=["viewer"]):  # 아이디 대소문자는 가리지 않는다
+            plain, sees = client_for(root), client_for(viewer)
+            listing = plain.get("/club-admin/club/post/")
+            self.assertNotContains(listing, "홍길동 (익명)")
+            self.assertContains(listing, '<td class="field-author_shown">익명</td>', html=True)
+            self.assertNotContains(listing, "o=2")  # 작성자 칸으로 정렬할 수 없다 (정렬 순서로 짐작하지 못하게)
+            change = plain.get(f"/club-admin/club/post/{pk}/change/")
+            self.assertNotContains(change, "홍길동")  # 글 작성자 칸과 글쓴이 댓글 모두
+            self.assertContains(change, "익명(글쓴이)")
+            self.assertContains(change, "김철수")  # 다른 사람 댓글은 이름 그대로
+            delete = plain.get(f"/club-admin/auth/user/{self.hong.user_id}/delete/")  # 지울 수 없음 안내에 글 제목이 안 나온다
+            self.assertTrue(all(t not in delete.content.decode() for t in hong_posts()))
+            self.assertContains(delete, "게시판 글 ")
+            self.assertContains(sees.get("/club-admin/club/post/"), "홍길동 (익명)")
+            self.assertContains(sees.get(f"/club-admin/club/post/{pk}/change/"), "홍길동")
+            self.assertContains(sees.get(f"/club-admin/auth/user/{self.hong.user_id}/delete/"), "고침")
+        # 기본 설정: admin 계정만 실제 작성자를 본다
+        self.assertNotContains(client_for(viewer).get("/club-admin/club/post/"), "홍길동 (익명)")
+        admin_user = User.objects.create_superuser("admin", password=PW)
+        self.assertContains(client_for(admin_user).get("/club-admin/club/post/"), "홍길동 (익명)")
 
     def test_anonymous_and_dormant_rejected(self):
         dormant = make_member("lee", status=Member.Status.DORMANT)

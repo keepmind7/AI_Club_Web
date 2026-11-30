@@ -64,7 +64,7 @@ async function submit() {
         <label v-if="!id" class="flex min-h-11 items-center gap-2 self-start text-[15px] text-ink-2">
           <input v-model="anonymous" type="checkbox" class="size-5 accent-accent" />
           익명으로 등록
-          <span v-if="anonymous" class="text-[13px] text-muted">이름 대신 '익명'으로 보여요. 운영진은 관리자 화면에서 작성자를 볼 수 있어요.</span>
+          <span v-if="anonymous" class="text-[13px] text-muted">이름 대신 '익명'으로 보여요.</span>
         </label>
         <label for="body" class="sr-only">본문</label>
         <textarea id="body" v-model="body" required maxlength="5000" placeholder="내용"

@@ -18,6 +18,9 @@ if not SECRET_KEY:
     raise ImproperlyConfigured("운영 모드(DEBUG=0)에서는 .env에 SECRET_KEY를 설정해야 합니다.")
 ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "localhost,127.0.0.1")
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+# 익명 글의 실제 작성자를 관리자 화면에서 볼 수 있는 아이디 (쉼표로 구분). 기본은 admin 계정 하나.
+# 다른 운영진은 회원 앱처럼 '익명'으로 본다. 웹 화면이 아니라 서버 설정에 두어 운영진이 스스로 권한을 줄 수 없게 한다.
+ANONYMOUS_AUTHOR_VIEWERS = env_list("ANONYMOUS_AUTHOR_VIEWERS", "admin")
 
 INSTALLED_APPS = [
     "django.contrib.admin",
