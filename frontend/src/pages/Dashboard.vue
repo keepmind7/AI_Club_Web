@@ -33,12 +33,7 @@ async function load() {
     if (stale()) return
     data.value = d
     // 운영 탭의 "회비 미납" 등에서 #구역으로 왔으면 그리고 나서 그 구역으로 내려간다.
-    if (first) {
-      nextTick(() => {
-        if (gridBox.value) gridBox.value.scrollLeft = gridBox.value.scrollWidth
-        if (route.hash) document.querySelector(route.hash)?.scrollIntoView()
-      })
-    }
+    if (first && route.hash) nextTick(() => document.querySelector(route.hash)?.scrollIntoView())
   } catch (e) {
     if (!stale()) error.value = (e as Error).message
   } finally {
@@ -48,7 +43,6 @@ async function load() {
 watch([year, mon], load, { immediate: true })
 
 // 회비 표: 미납 칸을 누르면 확인 후 그 달 남은 회비를 장부에 넣는다 (거래일 오늘).
-const gridBox = ref<HTMLElement>() // 휴대폰에서 최근 달이 보이게 처음에 오른쪽 끝으로 스크롤
 const paying = ref<{ member_id: number; name: string; month: string; amount: number } | null>(null)
 const payBusy = ref(false)
 const payError = ref('')
@@ -116,8 +110,9 @@ const select = 'min-h-11 min-w-[120px] rounded-[10px] border border-field bg-sur
           </p>
           <p v-if="payError" role="alert" class="text-sm text-warn">{{ payError }}</p>
           <p v-if="!data.dues_grid.rows.length" class="text-[15px] text-muted">활동 회원이 없어요.</p>
-          <div v-else ref="gridBox" class="overflow-x-auto">
-            <table class="border-collapse text-sm tabular-nums">
+          <!-- 스크롤 상자만 rtl: 휴대폰에서 처음부터 최근 달(오른쪽 끝)이 보인다. 표 안은 ltr 그대로 -->
+          <div v-else class="w-fit max-w-full overflow-x-auto [direction:rtl]">
+            <table class="border-collapse text-sm tabular-nums [direction:ltr]">
               <caption class="sr-only">회원별 월별 회비 납부. {{ month(data.dues_grid.months[0]) }}부터 {{ month(now) }}까지</caption>
               <thead>
                 <tr>

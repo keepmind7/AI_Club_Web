@@ -48,6 +48,7 @@ const admin = [
         <div class="flex flex-col rounded-[14px] border border-line-soft bg-surface">
           <RouterLink v-for="r in [
               { to: '/dashboard#unpaid-dues', label: '회비 미납', n: `${data.unpaid_dues.length}명`, on: data.unpaid_dues.length },
+              { to: '/dashboard#dues-grid', label: '회비 납부 현황', n: '회원별·월별 표', on: 0 },
             ]" :key="r.to" :to="r.to"
             class="grid min-h-[60px] grid-cols-[minmax(0,1fr)_auto_18px] items-center gap-2.5 border-b border-line-soft pr-3.5 pl-4 text-ink">
             <span class="text-base">{{ r.label }}</span>
