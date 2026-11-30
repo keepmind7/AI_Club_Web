@@ -137,46 +137,57 @@ const select = 'min-h-11 min-w-[120px] rounded-[10px] border border-field bg-sur
         </p>
         <p v-if="payError" role="alert" class="text-sm text-warn">{{ payError }}</p>
         <p v-if="!data.dues_grid.rows.length" class="text-[15px] text-muted">회원이 없어요.</p>
-        <!-- 스크롤 상자만 rtl: 휴대폰에서 처음부터 최근 달(오른쪽 끝)이 보인다. 표 안은 ltr 그대로 -->
-        <div v-else class="w-fit max-w-full overflow-x-auto [direction:rtl]">
-          <table class="border-collapse text-sm tabular-nums [direction:ltr]">
-            <caption class="sr-only">회원별 월별 회비 납부. {{ month(data.dues_grid.months[0]) }}부터 {{ month(now) }}까지</caption>
-            <thead>
-              <tr>
-                <th scope="col" class="sticky left-0 z-[1] border-b border-line bg-bg py-2 pr-3 text-left font-medium text-muted">회원</th>
-                <th v-for="m in data.dues_grid.months" :key="m" scope="col"
-                  class="min-w-12 border-b border-line px-1 py-2 text-center font-medium text-muted" :title="month(m)">
-                  <span v-if="m.endsWith('-01') || m === data.dues_grid.months[0]" class="block text-[11px]">{{ m.slice(0, 4) }}</span>
-                  {{ shortMonth(m) }}
-                </th>
-              </tr>
-            </thead>
+        <!-- 이름 칸은 표에서 떼어 왼쪽에 고정하고, 오른쪽 달 부분만 옆으로 스크롤한다 (sticky를 쓰지 않아 iPhone Safari에서도 이름이 밀리지 않는다).
+             두 쪽의 줄 높이는 h-12로 맞춘다. 달 쪽 스크롤 상자만 rtl이라 휴대폰에서 처음부터 최근 달(오른쪽 끝)이 보인다. -->
+        <div v-else class="flex w-fit max-w-full text-sm">
+          <table aria-hidden="true" class="shrink-0 border-collapse">
+            <thead><tr><th class="h-12 border-b border-line pr-3 text-left font-medium text-muted">회원</th></tr></thead>
             <tbody>
               <tr v-for="r in data.dues_grid.rows" :key="r.member_id">
-                <th scope="row" class="sticky left-0 z-[1] max-w-[9em] border-b border-line-soft bg-bg py-1 pr-3 text-left font-medium">
+                <th class="h-12 max-w-[7.5em] border-b border-line-soft pr-3 text-left font-medium">
                   <span class="block truncate">{{ r.name }}</span>
-                  <span v-if="r.status !== 'active'" class="text-[11px] font-normal text-muted">{{ r.status_label }}</span>
+                  <span v-if="r.status !== 'active'" class="block text-[11px] leading-tight font-normal text-muted">{{ r.status_label }}</span>
                 </th>
-                <td v-for="(m, i) in data.dues_grid.months" :key="m" class="border-b border-line-soft p-0.5 text-center">
-                  <span v-if="cellKind(r, i) === 'paid'"
-                    class="inline-flex h-10 min-w-10 flex-col items-center justify-center rounded-lg bg-ok-soft px-1 font-bold leading-none text-ok"
-                    :title="won(r.paid[i])" :aria-label="`${month(m)} 납부 ${won(r.paid[i])}`">
-                    ✓<span v-if="!data.dues_grid.monthly_dues" class="mt-0.5 text-[10px] font-medium">{{ r.paid[i].toLocaleString('ko-KR') }}</span>
-                  </span>
-                  <span v-else-if="cellKind(r, i) === 'before'" class="text-field" aria-label="가입 전">·</span>
-                  <label v-else
-                    class="inline-flex h-10 min-w-12 cursor-pointer items-center justify-center gap-1 rounded-lg border px-1 text-xs font-bold
-                      has-checked:border-accent has-checked:bg-accent-soft has-checked:text-accent-ink"
-                    :class="r.due[i] && m !== now ? 'border-warn/40 bg-warn-soft text-warn' : 'border-field text-muted'">
-                    <input type="checkbox" class="size-4 accent-accent" :disabled="payBusy"
-                      :checked="picks.has(`${r.member_id}|${m}`)" :aria-label="`${r.name} ${month(m)} ${cellLabel(r, i)}`"
-                      @change="toggle({ member_id: r.member_id, name: r.name, month: m, due: r.due[i] })" />
-                    {{ cellLabel(r, i) }}
-                  </label>
-                </td>
               </tr>
             </tbody>
           </table>
+          <div class="min-w-0 overflow-x-auto [direction:rtl]">
+            <table class="border-collapse tabular-nums [direction:ltr]">
+              <caption class="sr-only">회원별 월별 회비 납부. {{ month(data.dues_grid.months[0]) }}부터 {{ month(now) }}까지</caption>
+              <thead>
+                <tr>
+                  <th scope="col" class="sr-only">회원</th>
+                  <th v-for="m in data.dues_grid.months" :key="m" scope="col"
+                    class="h-12 min-w-12 border-b border-line px-1 text-center font-medium text-muted" :title="month(m)">
+                    <span v-if="m.endsWith('-01') || m === data.dues_grid.months[0]" class="block text-[11px] leading-tight">{{ m.slice(0, 4) }}</span>
+                    {{ shortMonth(m) }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in data.dues_grid.rows" :key="r.member_id">
+                  <th scope="row" class="sr-only">{{ r.name }}</th>
+                  <td v-for="(m, i) in data.dues_grid.months" :key="m" class="h-12 border-b border-line-soft p-0.5 text-center">
+                    <span v-if="cellKind(r, i) === 'paid'"
+                      class="inline-flex h-10 min-w-10 flex-col items-center justify-center rounded-lg bg-ok-soft px-1 font-bold leading-none text-ok"
+                      :title="won(r.paid[i])" :aria-label="`${month(m)} 납부 ${won(r.paid[i])}`">
+                      ✓<span v-if="!data.dues_grid.monthly_dues" class="mt-0.5 text-[10px] font-medium">{{ r.paid[i].toLocaleString('ko-KR') }}</span>
+                    </span>
+                    <span v-else-if="cellKind(r, i) === 'before'" class="text-field" aria-label="가입 전">·</span>
+                    <label v-else
+                      class="inline-flex h-10 min-w-12 cursor-pointer items-center justify-center gap-1 rounded-lg border px-1 text-xs font-bold
+                        has-checked:border-accent has-checked:bg-accent-soft has-checked:text-accent-ink"
+                      :class="r.due[i] && m !== now ? 'border-warn/40 bg-warn-soft text-warn' : 'border-field text-muted'">
+                      <input type="checkbox" class="size-4 accent-accent" :disabled="payBusy"
+                        :checked="picks.has(`${r.member_id}|${m}`)" :aria-label="`${r.name} ${month(m)} ${cellLabel(r, i)}`"
+                        @change="toggle({ member_id: r.member_id, name: r.name, month: m, due: r.due[i] })" />
+                      {{ cellLabel(r, i) }}
+                    </label>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
         <!-- 체크한 칸이 있으면 화면 아래에 붙는 넣기 줄 -->
         <div v-if="picks.size" class="sticky bottom-[calc(72px+env(safe-area-inset-bottom))] z-10 flex flex-wrap items-center justify-between gap-2

@@ -9,13 +9,16 @@
 #dues-grid-admin { clear: both; margin: 8px 0 24px; padding: 14px 16px; border: 1px solid #D5D8DE; border-radius: 12px; background: #fff; }
 #dues-grid-admin h2 { margin: 0 0 4px; padding: 0; background: none; font-size: 1rem; color: #0047AB; }
 #dues-grid-admin p.help { margin: 0 0 10px; }
-#dues-grid-admin .scroll { width: fit-content; max-width: 100%; overflow-x: auto; direction: rtl; } /* 좁은 화면에서 최근 달부터 */
+#dues-grid-admin .grid-wrap { display: flex; width: fit-content; max-width: 100%; }
+#dues-grid-admin .scroll { min-width: 0; overflow-x: auto; direction: rtl; } /* 달 부분만 스크롤. 좁은 화면에서 최근 달부터 */
+#dues-grid-admin .grid-row-h { height: 44px; box-sizing: border-box; }
+#dues-grid-admin table.names { flex-shrink: 0; }
+#dues-grid-admin table.names th { padding-right: 12px; text-align: left; white-space: nowrap; font-weight: 600; }
+#dues-grid-admin table.names thead th { font-weight: 500; color: #5B6270; }
 #dues-grid-admin table { direction: ltr; border-collapse: collapse; width: auto; }
 #dues-grid-admin th, #dues-grid-admin td { padding: 3px; border-bottom: 1px solid #EBEDF1; text-align: center; vertical-align: middle; background: #fff; }
 #dues-grid-admin thead th { font-weight: 500; color: #5B6270; white-space: nowrap; }
 #dues-grid-admin thead small { display: block; font-size: 0.6875rem; }
-#dues-grid-admin thead th:first-child { position: sticky; left: 0; z-index: 2; }
-#dues-grid-admin tbody th { position: sticky; left: 0; z-index: 1; text-align: left; padding-right: 12px; white-space: nowrap; font-weight: 600; }
 #dues-grid-admin .cell { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 40px; height: 34px; padding: 0 4px;
   box-sizing: border-box; border-radius: 8px; font-size: 0.75rem; font-weight: 700; }
 #dues-grid-admin .paid { background: #E3F1E8; color: #2E6B45; }
@@ -35,6 +38,7 @@
 #dues-grid-admin #bulk-status { font-weight: 600; }
 @media (max-width: 767px) {  /* 휴대폰: 체크 칸을 손가락 크기로 */
   #dues-grid-admin .cell { min-height: 40px; }
+  #dues-grid-admin .grid-row-h { height: 48px; }
   #dues-grid-admin .unpaid input { width: 18px; height: 18px; }
   #dues-grid-admin .bulk-bar .button { min-height: 44px; }
 }
@@ -48,14 +52,21 @@
     {% if in_form %}칸을 누르면 위의 회원·회비 대상 월{% if monthly %}·금액{% endif %}이 채워져요. 확인하고 저장하세요.
     {% else %}낸 사람의 칸을 체크하고 아래 [장부에 넣기]를 누르면 한 번에 들어가요.{% endif %}</p>
   {% if dues_grid.rows %}
-  <div class="scroll">
+  {% comment %}이름 칸은 표에서 떼어 왼쪽에 고정하고, 오른쪽 달 부분만 옆으로 스크롤한다 (sticky 없이: iPhone Safari에서도 이름이 밀리지 않는다).
+  두 쪽의 줄 높이는 .grid-row-h로 맞춘다.{% endcomment %}
+  <div class="grid-wrap">
+    <table class="names" aria-hidden="true">
+      <thead><tr><th class="grid-row-h">회원</th></tr></thead>
+      <tbody>{% for r in dues_grid.rows %}<tr><th class="grid-row-h">{{ r.name }}{% if r.status != "active" %}<span class="tag">{{ r.status_label }}</span>{% endif %}</th></tr>{% endfor %}</tbody>
+    </table>
+    <div class="scroll">
     <table>
-      <thead><tr><th scope="col">회원</th>
-        {% for m in dues_grid.months %}<th scope="col">{% if forloop.first or m|slice:"5:" == "01" %}<small>{{ m|slice:":4" }}</small>{% endif %}{{ m|slice:"5:"|add:0 }}월</th>{% endfor %}
+      <thead><tr><th scope="col" class="visually-hidden">회원</th>
+        {% for m in dues_grid.months %}<th scope="col" class="grid-row-h">{% if forloop.first or m|slice:"5:" == "01" %}<small>{{ m|slice:":4" }}</small>{% endif %}{{ m|slice:"5:"|add:0 }}월</th>{% endfor %}
       </tr></thead>
       <tbody>
-      {% for r in dues_grid.rows %}<tr><th scope="row">{{ r.name }}{% if r.status != "active" %}<span class="tag">{{ r.status_label }}</span>{% endif %}</th>
-        {% for c in r.cells %}<td>
+      {% for r in dues_grid.rows %}<tr><th scope="row" class="visually-hidden">{{ r.name }}</th>
+        {% for c in r.cells %}<td class="grid-row-h">
           {% if c.kind == "paid" %}<span class="cell paid" title="{{ c.paid_text }}원" aria-label="{{ c.month }} 납부 {{ c.paid_text }}원">✓{% if not monthly %}<small>{{ c.paid_text }}</small>{% endif %}</span>
           {% elif c.kind == "before" %}<span class="cell before" aria-label="가입 전">·</span>
           {% elif in_form %}<a class="cell unpaid{% if forloop.last or not monthly %} current{% endif %}" href="#" data-member="{{ r.member_id }}" data-name="{{ r.name }}"
@@ -66,6 +77,7 @@
       </tr>{% endfor %}
       </tbody>
     </table>
+    </div>
   </div>
   {% if not in_form %}
   <div class="bulk-bar">
