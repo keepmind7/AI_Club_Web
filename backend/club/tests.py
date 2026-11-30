@@ -459,32 +459,43 @@ class LedgerTests(TestCase):
         row = next(r for r in grid["rows"] if r["name"] == "김철수")
         self.assertEqual(row["due"], [None] * 10 + [20000, 15000])  # 가입 전 달은 None, 일부 납부는 남은 금액
         c = client_for(self.staff)
-        res = c.post("/api/dues", {"member_id": self.kim.id, "month": this}, format="json")
-        self.assertEqual((res.status_code, res.json()), (201, {"amount": 15000}))  # 남은 금액만
-        tx = Transaction.objects.latest("id")
-        self.assertEqual((tx.category, tx.member, tx.dues_month, tx.date, tx.created_by),
-                         (C.DUES, self.kim, this, self.today, self.staff.user))
-        self.assertEqual(c.post("/api/dues", {"member_id": self.kim.id, "month": this}, format="json").json(),
-                         {"detail": "이미 낸 달이에요."})
-        row = next(r for r in self.dashboard()["dues_grid"]["rows"] if r["name"] == "김철수")
-        self.assertEqual(row["due"][-1], 0)
-        self.assertEqual(self.dashboard()["balance"], 20000)
+        dues = lambda *items, **extra: c.post("/api/dues", {"items": [{"member_id": m.id, "month": mo} for m, mo in items], **extra},
+                                              format="json")
+        lee = make_member("lee", joined_on=self.prev, name="이영희")
         before = Transaction.objects.count()
+        res = dues((self.kim, this), (self.kim, prev), (lee, prev))  # 여러 칸을 한 번에
+        self.assertEqual((res.status_code, res.json()), (201, {"count": 3, "total": 15000 + 20000 + 20000}))  # 일부 납부는 남은 금액만
+        tx = Transaction.objects.get(member=self.kim, dues_month=this, amount=15000)
+        self.assertEqual((tx.category, tx.date, tx.created_by, tx.memo), (C.DUES, self.today, self.staff.user, "회비 표에서 입력"))
+        self.assertEqual(Transaction.objects.count(), before + 3)
+        row = next(r for r in self.dashboard()["dues_grid"]["rows"] if r["name"] == "김철수")
+        self.assertEqual(row["due"][-2:], [0, 0])
+        self.assertEqual(self.dashboard()["balance"], 5000 + 55000)  # 처음 일부 납부 5000 + 이번에 넣은 세 칸
+        # 한 칸이라도 안 되면 아무것도 넣지 않고 그 칸을 알려 준다
+        before = Transaction.objects.count()
+        self.assertEqual(dues((lee, this), (self.kim, this)).json(), {"detail": f"김철수 {this}: 이미 낸 달이에요."})
         dormant = make_member("sleep", status=Member.Status.DORMANT, joined_on=self.prev)
-        for body, status in [({"member_id": self.kim.id, "month": f"{prev_month(self.prev):%Y-%m}"}, 400),  # 가입 전
-                             ({"member_id": self.kim.id, "month": "2026-13"}, 400),
-                             ({"member_id": dormant.id, "month": prev}, 404),
-                             ({"member_id": str(self.kim.id), "month": prev}, 404)]:
+        for body, status in [({"items": [{"member_id": self.kim.id, "month": f"{prev_month(self.prev):%Y-%m}"}]}, 400),  # 가입 전
+                             ({"items": [{"member_id": self.kim.id, "month": "2026-13"}]}, 400),
+                             ({"items": [{"member_id": lee.id, "month": this}] * 2}, 400),  # 같은 칸 두 번
+                             ({"items": [{"member_id": lee.id, "month": this}], "date": "2999-01-01"}, 400),  # 미래 거래일
+                             ({"items": [{"member_id": lee.id, "month": this}], "date": "11/30"}, 400),
+                             ({"items": []}, 400), ({"member_id": lee.id, "month": this}, 400),
+                             ({"items": [{"member_id": dormant.id, "month": prev}]}, 404),
+                             ({"items": [{"member_id": str(lee.id), "month": this}]}, 404)]:
             self.assertEqual(c.post("/api/dues", body, format="json").status_code, status, body)
-        self.assertEqual(client_for(self.kim).post("/api/dues", {"member_id": self.kim.id, "month": prev},
+        self.assertEqual(client_for(self.kim).post("/api/dues", {"items": [{"member_id": lee.id, "month": this}]},
                                                    format="json").status_code, 403)  # 운영진만
         self.assertEqual(Transaction.objects.count(), before)
+        res = dues((lee, this), date=f"{self.prev:%Y-%m-%d}")  # 거래일을 고를 수 있다
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(Transaction.objects.latest("id").date, self.prev)
 
     def test_zero_monthly_dues_means_no_dues(self):
         ClubSetting.objects.filter(pk=1).update(monthly_dues=0)
         self.assertEqual(self.dashboard()["unpaid_dues"], [])
         self.assertIsNone(self.dashboard()["dues_grid"])
-        self.assertEqual(client_for(self.staff).post("/api/dues", {"member_id": self.kim.id, "month": f"{self.prev:%Y-%m}"},
+        self.assertEqual(client_for(self.staff).post("/api/dues", {"items": [{"member_id": self.kim.id, "month": f"{self.prev:%Y-%m}"}]},
                                                      format="json").status_code, 400)
         pay = client_for(self.kim).get("/api/me/payments").json()
         self.assertEqual((pay["monthly_dues"], pay["dues"]), (0, []))
@@ -689,6 +700,16 @@ class AdminPagesTests(TestCase):
         add = c.get("/club-admin/club/transaction/add/")  # 회비를 고르면 보이는 회원×월 표. 미납 칸이 입력 칸을 채운다
         self.assertContains(add, 'id="dues-grid-admin"')
         self.assertContains(add, f'data-month="{this}" data-due="10000"', count=2)  # 활동 회원 kim, lee의 이번 달
+        listing = c.get("/club-admin/club/transaction/")  # 장부 목록 위에도 같은 표. 미납 칸을 체크해 한 번에 넣는다 (/api/dues)
+        kim = Member.objects.get(user__username="kim")
+        self.assertContains(listing, f'class="pick" data-member="{kim.id}"\n            data-month="{this}" data-due="10000"')
+        self.assertContains(listing, "월 회비 10,000원")
+        self.assertContains(listing, 'id="bulk-save"')
+        self.assertNotContains(listing, "{#")  # 템플릿 주석이 화면에 새지 않는다
+        # 주소로 채운 입력 화면 (Django 기본 기능): 회원·달·금액이 미리 들어간다
+        prefilled = c.get(f"/club-admin/club/transaction/add/?category=dues&member={kim.id}&dues_month={this}&amount=10000")
+        self.assertEqual({k: prefilled.context["adminform"].form.initial.get(k) for k in ("category", "member", "dues_month", "amount")},
+                         {"category": "dues", "member": str(kim.id), "dues_month": this, "amount": "10000"})
 
     def test_operator_checkbox_sets_superuser(self):
         user = make_member("kim").user

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../api'
 import BackHeader from '../components/BackHeader.vue'
@@ -42,26 +42,39 @@ async function load() {
 }
 watch([year, mon], load, { immediate: true })
 
-// 회비 표: 미납 칸을 누르면 확인 후 그 달 남은 회비를 장부에 넣는다 (거래일 오늘).
-const paying = ref<{ member_id: number; name: string; month: string; amount: number } | null>(null)
+// 회비 표: 낸 사람의 미납 칸을 체크하고 한 번에 장부에 넣는다 (거래일 오늘, 금액은 그 달 남은 회비).
+// 한 칸이라도 넣을 수 없으면 서버가 아무것도 넣지 않고 그 칸을 알려 준다.
+type Pick = { member_id: number; name: string; month: string; amount: number }
+const picks = ref(new Map<string, Pick>()) // 키: "회원id|YYYY-MM"
+const confirming = ref(false)
 const payBusy = ref(false)
 const payError = ref('')
 const now = thisMonth()
 const shortMonth = (m: string) => `${Number(m.slice(5))}월`
+const pickTotal = computed(() => [...picks.value.values()].reduce((sum, p) => sum + p.amount, 0))
+
+function toggle(p: Pick) {
+  const key = `${p.member_id}|${p.month}`
+  if (picks.value.has(key)) picks.value.delete(key)
+  else picks.value.set(key, p)
+}
 
 async function pay() {
-  const p = paying.value!
+  const list = [...picks.value.values()]
   payBusy.value = true
   payError.value = ''
   try {
-    await api('/api/dues', 'POST', { member_id: p.member_id, month: p.month })
-    showToast(`${p.name} ${month(p.month)} 회비를 넣었어요.`)
+    const r = await api<{ count: number; total: number }>('/api/dues', 'POST', {
+      items: list.map((p) => ({ member_id: p.member_id, month: p.month })),
+    })
+    showToast(`${r.count}칸, ${won(r.total)}을 장부에 넣었어요.`)
+    picks.value.clear()
     await load() // 잔액·미납 목록·표를 함께 새로
   } catch (e) {
     payError.value = (e as Error).message
   } finally {
     payBusy.value = false
-    paying.value = null
+    confirming.value = false
   }
 }
 
@@ -106,7 +119,7 @@ const select = 'min-h-11 min-w-[120px] rounded-[10px] border border-field bg-sur
         <p v-if="!data.dues_grid" class="text-[15px] text-muted">관리자 화면의 운영 설정에서 월 회비를 넣으면 보여요.</p>
         <template v-else>
           <p class="text-sm text-muted">
-            최근 12달, 월 회비 {{ won(data.dues_grid.monthly_dues) }}. 미납 칸을 누르면 그 달 회비를 오늘 날짜로 장부에 넣어요.
+            최근 12달, 월 회비 {{ won(data.dues_grid.monthly_dues) }}. 낸 사람의 미납 칸을 체크하고 아래 [장부에 넣기]를 누르면 오늘 날짜로 한 번에 들어가요.
           </p>
           <p v-if="payError" role="alert" class="text-sm text-warn">{{ payError }}</p>
           <p v-if="!data.dues_grid.rows.length" class="text-[15px] text-muted">활동 회원이 없어요.</p>
@@ -131,17 +144,30 @@ const select = 'min-h-11 min-w-[120px] rounded-[10px] border border-field bg-sur
                     <span v-if="due === null" class="text-field" aria-label="가입 전">·</span>
                     <span v-else-if="due === 0" class="inline-flex size-10 items-center justify-center rounded-lg bg-ok-soft font-bold text-ok"
                       :aria-label="`${month(data.dues_grid.months[i])} 납부`">✓</span>
-                    <button v-else type="button" :disabled="payBusy"
-                      class="inline-flex size-10 items-center justify-center rounded-lg border text-xs font-bold disabled:opacity-45"
-                      :class="data.dues_grid.months[i] === now ? 'border-field text-muted' : 'border-warn/40 bg-warn-soft text-warn'"
-                      :aria-label="`${r.name} ${month(data.dues_grid.months[i])} 미납 ${won(due)}. 눌러서 장부에 넣기`"
-                      @click="paying = { member_id: r.member_id, name: r.name, month: data.dues_grid.months[i], amount: due }">
+                    <label v-else
+                      class="inline-flex h-10 min-w-12 cursor-pointer items-center justify-center gap-1 rounded-lg border px-1 text-xs font-bold
+                        has-checked:border-accent has-checked:bg-accent-soft has-checked:text-accent-ink"
+                      :class="data.dues_grid.months[i] === now ? 'border-field text-muted' : 'border-warn/40 bg-warn-soft text-warn'">
+                      <input type="checkbox" class="size-4 accent-accent" :disabled="payBusy"
+                        :checked="picks.has(`${r.member_id}|${data.dues_grid.months[i]}`)"
+                        :aria-label="`${r.name} ${month(data.dues_grid.months[i])} 미납 ${won(due)}`"
+                        @change="toggle({ member_id: r.member_id, name: r.name, month: data.dues_grid.months[i], amount: due })" />
                       {{ due < data.dues_grid.monthly_dues ? '일부' : '미납' }}
-                    </button>
+                    </label>
                   </td>
                 </tr>
               </tbody>
             </table>
+          </div>
+          <!-- 체크한 칸이 있으면 화면 아래에 붙는 넣기 줄 -->
+          <div v-if="picks.size" class="sticky bottom-[calc(72px+env(safe-area-inset-bottom))] z-10 flex flex-wrap items-center justify-between gap-2
+            rounded-xl border border-line bg-surface px-4 py-3 shadow-lg lg:bottom-4">
+            <span class="text-[15px] font-medium">{{ picks.size }}칸 · {{ won(pickTotal) }}</span>
+            <span class="flex gap-2">
+              <button type="button" class="min-h-11 rounded-[10px] border border-field px-3.5 text-[15px]" :disabled="payBusy" @click="picks.clear()">선택 해제</button>
+              <button type="button" class="min-h-11 rounded-[10px] bg-accent px-4 text-[15px] font-bold text-white disabled:opacity-45"
+                :disabled="payBusy" @click="confirming = true">장부에 넣기</button>
+            </span>
           </div>
         </template>
       </section>
@@ -220,9 +246,9 @@ const select = 'min-h-11 min-w-[120px] rounded-[10px] border border-field bg-sur
       </section>
     </template>
   </div>
-  <BottomSheet v-if="paying" title="회비를 장부에 넣을까요?" action="장부에 넣기" tone="accent" :busy="payBusy"
-    @close="paying = null" @confirm="pay">
-    {{ paying.name }} {{ month(paying.month) }} 회비 {{ won(paying.amount) }}을 오늘 날짜의 회비 거래로 넣어요.
+  <BottomSheet v-if="confirming" title="회비를 장부에 넣을까요?" action="장부에 넣기" tone="accent" :busy="payBusy"
+    @close="confirming = false" @confirm="pay">
+    체크한 {{ picks.size }}칸, 합계 {{ won(pickTotal) }}을 오늘 날짜의 회비 거래로 넣어요.
     모임통장에 실제로 들어온 돈인지 먼저 확인해 주세요. 잘못 넣었으면 관리자 화면의 장부 거래에서 지울 수 있어요.
   </BottomSheet>
 </template>

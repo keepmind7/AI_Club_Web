@@ -395,16 +395,23 @@ class TransactionAdmin(admin.ModelAdmin):
         fields = super().get_fields(request, obj)
         return fields if obj else [f for f in fields if f != "created_by"]  # 새로 넣을 때 '입력자: -'는 보이지 않게
 
-    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+    @staticmethod
+    def dues_context():
+        """장부 목록·입력 화면의 회원×월 회비 표 (대시보드와 같은 계산, templates/admin/club/transaction/dues_grid.html)."""
         # ClubSetting.get()은 행이 없으면 만들어서, 화면을 열기만 해도 운영 설정 추가가 막힌다. 읽기만 한다.
         dues = ClubSetting.objects.filter(pk=1).values_list("monthly_dues", flat=True).first() or 0
-        # 구분에서 회비를 고르면 보이는 회원×월 납부 표 (대시보드와 같은 계산). 미납 칸을 누르면 회원·달·금액을 채운다.
         active = Member.objects.filter(status=Member.Status.ACTIVE)
         grid = ledger.dues_grid(active, dues, ledger.dues_paid(member__status=Member.Status.ACTIVE))
         if grid:
             grid["rows"] = [{**r, "cells": list(zip(grid["months"], r["due"]))} for r in grid["rows"]]  # 템플릿용
-        context = {"monthly_dues": dues, "dues_grid": grid, **(extra_context or {})}
-        return super().changeform_view(request, object_id, form_url, context)
+            grid["monthly_dues_text"] = won(dues)
+        return {"monthly_dues": dues, "dues_grid": grid}
+
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        return super().changeform_view(request, object_id, form_url, {**self.dues_context(), **(extra_context or {})})
+
+    def changelist_view(self, request, extra_context=None):
+        return super().changelist_view(request, {**self.dues_context(), **(extra_context or {})})
 
     def save_model(self, request, obj, form, change):
         if not obj.created_by_id:

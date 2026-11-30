@@ -1,0 +1,109 @@
+{% comment %}
+회원×월 회비 납부 표. 장부 거래 목록(늘 보임)과 장부 입력 화면(구분이 회비일 때만, in_form)이 같이 쓴다.
+- 목록: 미납 칸을 체크하고 [장부에 넣기]로 여러 칸을 한 번에 넣는다 (POST /api/dues, 한 칸이라도 안 되면 아무것도 넣지 않음).
+- 입력 화면: 미납 칸을 누르면 위의 회원·회비 대상 월·금액을 채운다 (change_form.html 스크립트).
+{% endcomment %}
+<style>
+#dues-grid-admin { clear: both; margin: 8px 0 24px; padding: 14px 16px; border: 1px solid #D5D8DE; border-radius: 12px; background: #fff; }
+#dues-grid-admin h2 { margin: 0 0 4px; padding: 0; background: none; font-size: 1rem; color: #0047AB; }
+#dues-grid-admin p.help { margin: 0 0 10px; }
+#dues-grid-admin .scroll { width: fit-content; max-width: 100%; overflow-x: auto; direction: rtl; } /* 좁은 화면에서 최근 달부터 */
+#dues-grid-admin table { direction: ltr; border-collapse: collapse; width: auto; }
+#dues-grid-admin th, #dues-grid-admin td { padding: 3px; border-bottom: 1px solid #EBEDF1; text-align: center; vertical-align: middle; background: #fff; }
+#dues-grid-admin thead th { font-weight: 500; color: #5B6270; white-space: nowrap; }
+#dues-grid-admin thead small { display: block; font-size: 0.6875rem; }
+#dues-grid-admin tbody th { position: sticky; left: 0; z-index: 1; text-align: left; padding-right: 12px; white-space: nowrap; font-weight: 600; }
+#dues-grid-admin .cell { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 40px; height: 34px; padding: 0 4px;
+  box-sizing: border-box; border-radius: 8px; font-size: 0.75rem; font-weight: 700; }
+#dues-grid-admin .paid { background: #E3F1E8; color: #2E6B45; }
+#dues-grid-admin .before { color: #9AA0AB; }
+#dues-grid-admin .unpaid { border: 1px solid rgba(180, 35, 24, 0.4); background: #FDECEA; color: #B42318; cursor: pointer; text-decoration: none; }
+#dues-grid-admin .unpaid.current { border-color: #D5D8DE; background: #fff; color: #5B6270; }
+#dues-grid-admin .unpaid input { margin: 0; accent-color: #0047AB; }
+#dues-grid-admin label.unpaid:has(input:checked) { border-color: #0047AB; background: #E6EDF8; color: #00357F; }
+#dues-grid-admin a.unpaid.picked { outline: 3px solid #0047AB; outline-offset: 1px; }
+#dues-grid-admin .bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+#dues-grid-admin .bulk-bar input[type=date] { margin-left: 6px; }
+#dues-grid-admin .bulk-bar .button { padding: 8px 14px; }
+#dues-grid-admin #bulk-status { font-weight: 600; }
+</style>
+{% if dues_grid %}
+<div id="dues-grid-admin"{% if in_form %} hidden{% endif %}>
+  <h2>회비 납부 현황</h2>
+  <p class="help">최근 12달, 월 회비 {{ dues_grid.monthly_dues_text }}. ✓는 낸 달이에요.
+    {% if in_form %}미납 칸을 누르면 위의 회원·회비 대상 월·금액이 채워져요. 확인하고 저장하세요.
+    {% else %}낸 사람의 미납 칸을 체크하고 아래 [장부에 넣기]를 누르면 한 번에 들어가요. 금액은 그 달에 남은 회비예요.{% endif %}</p>
+  {% if dues_grid.rows %}
+  <div class="scroll">
+    <table>
+      <thead><tr><th scope="col">회원</th>
+        {% for m in dues_grid.months %}<th scope="col">{% if forloop.first or m|slice:"5:" == "01" %}<small>{{ m|slice:":4" }}</small>{% endif %}{{ m|slice:"5:"|add:0 }}월</th>{% endfor %}
+      </tr></thead>
+      <tbody>
+      {% for r in dues_grid.rows %}<tr><th scope="row">{{ r.name }}</th>
+        {% for month, due in r.cells %}<td>
+          {% if due is None %}<span class="cell before" aria-label="가입 전">·</span>
+          {% elif due == 0 %}<span class="cell paid" aria-label="{{ month }} 납부">✓</span>
+          {% elif in_form %}<a class="cell unpaid{% if forloop.last %} current{% endif %}" href="#" data-member="{{ r.member_id }}" data-name="{{ r.name }}"
+            data-month="{{ month }}" data-due="{{ due }}" aria-label="{{ r.name }} {{ month }} 미납 {{ due }}원. 눌러서 입력 칸 채우기">{% if due < dues_grid.monthly_dues %}일부{% else %}미납{% endif %}</a>
+          {% else %}<label class="cell unpaid{% if forloop.last %} current{% endif %}"><input type="checkbox" class="pick" data-member="{{ r.member_id }}"
+            data-month="{{ month }}" data-due="{{ due }}" aria-label="{{ r.name }} {{ month }} 미납 {{ due }}원">{% if due < dues_grid.monthly_dues %}일부{% else %}미납{% endif %}</label>
+          {% endif %}</td>{% endfor %}
+      </tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if not in_form %}
+  <div class="bulk-bar">
+    <label>거래일<input type="date" id="bulk-date" value="{% now 'Y-m-d' %}" max="{% now 'Y-m-d' %}"></label>
+    <button type="button" class="button default" id="bulk-save" disabled>체크한 칸 장부에 넣기</button>
+    <span id="bulk-status" role="status"></span>
+  </div>
+  <script>
+  (() => {
+    const grid = document.getElementById('dues-grid-admin');
+    const btn = document.getElementById('bulk-save');
+    const status = document.getElementById('bulk-status');
+    const won = (n) => n.toLocaleString('ko-KR') + '원';
+    const picked = () => [...grid.querySelectorAll('input.pick:checked')];
+    const total = (p) => p.reduce((sum, i) => sum + Number(i.dataset.due), 0);
+    function sync() {
+      const p = picked();
+      btn.disabled = !p.length;
+      btn.textContent = p.length ? `체크한 ${p.length}칸 (${won(total(p))}) 장부에 넣기` : '체크한 칸 장부에 넣기';
+    }
+    grid.addEventListener('change', sync);
+    addEventListener('pageshow', sync);  // 뒤로 가기로 체크가 되살아난 화면에서도
+    const done = sessionStorage.getItem('dues-bulk-done');  // 넣고 새로고침한 뒤 결과 안내
+    if (done) { status.textContent = done; status.style.color = '#2E6B45'; sessionStorage.removeItem('dues-bulk-done'); }
+    btn.addEventListener('click', async () => {
+      const p = picked();
+      const date = document.getElementById('bulk-date').value;
+      if (!confirm(`${p.length}칸, 합계 ${won(total(p))}을 거래일 ${date}의 회비 거래로 장부에 넣을까요?\n모임통장에 실제로 들어온 돈인지 먼저 확인해 주세요.`)) return;
+      btn.disabled = true;
+      status.style.color = '';
+      status.textContent = '넣는 중…';
+      const token = document.querySelector('[name=csrfmiddlewaretoken]')?.value
+        ?? document.cookie.match(/(?:^|;\s*)csrftoken=([^;]*)/)?.[1] ?? '';
+      try {
+        const res = await fetch('/api/dues', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': token },
+          body: JSON.stringify({ date, items: p.map((i) => ({ member_id: Number(i.dataset.member), month: i.dataset.month })) }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `넣지 못했어요. (${res.status})`);
+        sessionStorage.setItem('dues-bulk-done', `${data.count}칸, ${won(data.total)}을 장부에 넣었어요.`);
+        location.reload();
+      } catch (e) {
+        status.style.color = '#B42318';
+        status.textContent = e.message;
+        sync();
+      }
+    });
+  })();
+  </script>
+  {% endif %}
+  {% else %}<p>활동 회원이 없어요.</p>{% endif %}
+</div>
+{% endif %}

@@ -1,52 +1,7 @@
 {% extends "admin/change_form.html" %}
 
-{% block extrastyle %}{{ block.super }}
-<style>
-/* 회비 납부 표 (구분이 회비일 때만 보인다) */
-#dues-grid-admin { margin: 8px 0 24px; padding: 14px 16px; border: 1px solid #D5D8DE; border-radius: 12px; background: #fff; }
-#dues-grid-admin h2 { margin: 0 0 4px; padding: 0; background: none; font-size: 1rem; color: #0047AB; }
-#dues-grid-admin p.help { margin: 0 0 10px; }
-#dues-grid-admin .scroll { width: fit-content; max-width: 100%; overflow-x: auto; direction: rtl; } /* 좁은 화면에서 최근 달부터 */
-#dues-grid-admin table { direction: ltr; border-collapse: collapse; width: auto; }
-#dues-grid-admin th, #dues-grid-admin td { padding: 3px; border-bottom: 1px solid #EBEDF1; text-align: center; vertical-align: middle; background: #fff; }
-#dues-grid-admin thead th { font-weight: 500; color: #5B6270; white-space: nowrap; }
-#dues-grid-admin thead small { display: block; font-size: 0.6875rem; }
-#dues-grid-admin tbody th { position: sticky; left: 0; z-index: 1; text-align: left; padding-right: 12px; white-space: nowrap; font-weight: 600; }
-#dues-grid-admin .cell { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 34px; border-radius: 8px; font-size: 0.75rem; font-weight: 700; }
-#dues-grid-admin .paid { background: #E3F1E8; color: #2E6B45; }
-#dues-grid-admin .before { color: #9AA0AB; }
-#dues-grid-admin button.cell { border: 1px solid rgba(180, 35, 24, 0.4); background: #FDECEA; color: #B42318; cursor: pointer; }
-#dues-grid-admin button.cell.current { border-color: #D5D8DE; background: #fff; color: #5B6270; }
-#dues-grid-admin button.cell.picked { outline: 3px solid #0047AB; outline-offset: 1px; }
-</style>
-{% endblock %}
-
 {% block after_field_sets %}{{ block.super }}
-{% if dues_grid %}
-<div id="dues-grid-admin" hidden>
-  <h2>회비 납부 현황</h2>
-  <p class="help">최근 12달. ✓는 낸 달이에요. 미납 칸을 누르면 위의 회원·회비 대상 월·금액이 채워져요. 확인하고 저장하세요.</p>
-  {% if dues_grid.rows %}
-  <div class="scroll">
-    <table>
-      <thead><tr><th scope="col">회원</th>
-        {% for m in dues_grid.months %}<th scope="col">{% if forloop.first or m|slice:"5:" == "01" %}<small>{{ m|slice:":4" }}</small>{% endif %}{{ m|slice:"5:"|add:0 }}월</th>{% endfor %}
-      </tr></thead>
-      <tbody>
-      {% for r in dues_grid.rows %}<tr><th scope="row">{{ r.name }}</th>
-        {% for month, due in r.cells %}<td>
-          {% if due is None %}<span class="cell before" aria-label="가입 전">·</span>
-          {% elif due == 0 %}<span class="cell paid" aria-label="{{ month }} 납부">✓</span>
-          {% else %}<button type="button" class="cell{% if forloop.last %} current{% endif %}" data-member="{{ r.member_id }}" data-name="{{ r.name }}"
-            data-month="{{ month }}" data-due="{{ due }}" aria-label="{{ r.name }} {{ month }} 미납 {{ due }}원. 눌러서 입력 칸 채우기">{% if due < dues_grid.monthly_dues %}일부{% else %}미납{% endif %}</button>
-          {% endif %}</td>{% endfor %}
-      </tr>{% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% else %}<p>활동 회원이 없어요.</p>{% endif %}
-</div>
-{% endif %}
+{% include "admin/club/transaction/dues_grid.html" with in_form=True %}
 {% endblock %}
 
 {% block admin_change_form_document_ready %}{{ block.super }}
@@ -74,10 +29,11 @@
   document.querySelectorAll('input[name=category]').forEach((r) => r.addEventListener('change', sync));
   sync();
 
-  // 표의 미납 칸: 회원(검색 선택칸), 회비 대상 월, 금액(그 달 남은 회비)을 채운다
+  // 표의 미납 칸: 회원(검색 선택칸), 회비 대상 월, 금액(그 달 남은 회비)을 채운다. 목록에서 칸을 눌러 왔으면 주소로 이미 채워져 있다
   grid?.addEventListener('click', (e) => {
-    const btn = e.target.closest('button.cell');
+    const btn = e.target.closest('a.cell');
     if (!btn) return;
+    e.preventDefault();  // 목록 화면에서는 입력 화면으로 가는 링크, 여기서는 칸을 바로 채운다
     const member = field('member');
     let opt = [...member.options].find((o) => o.value === btn.dataset.member);
     if (!opt) member.append(opt = new Option(btn.dataset.name, btn.dataset.member));
