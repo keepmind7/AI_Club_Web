@@ -83,7 +83,7 @@ const row = 'flex min-h-[60px] items-center justify-between gap-3 border-b borde
               <article class="flex flex-col gap-3.5 rounded-2xl border border-line bg-surface p-[18px] lg:p-[22px]">
                 <div class="flex flex-col gap-1">
                   <span class="text-[13px] font-bold text-accent-ink">{{ dDay(next.starts_at) }}</span>
-                  <RouterLink :to="`/events/${next.id}`" class="text-[22px] leading-snug font-semibold text-ink lg:text-2xl">{{ next.title }}</RouterLink>
+                  <RouterLink :to="`/events/${next.id}`" class="inline-flex min-h-11 items-center text-[22px] leading-snug font-semibold text-ink lg:text-2xl">{{ next.title }}</RouterLink>
                 </div>
                 <dl class="grid grid-cols-[44px_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 text-[15px]">
                   <dt class="text-muted">일시</dt><dd>{{ dateTime(next.starts_at) }}</dd>

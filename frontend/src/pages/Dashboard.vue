@@ -94,7 +94,8 @@ const h2 = 'text-xl font-semibold text-brand'
 const table = 'w-full border-collapse text-[15px] tabular-nums'
 const th = 'border-b border-line py-2.5 pr-3 text-left text-sm font-medium text-muted last:pr-0'
 const td = 'border-b border-line-soft py-[11px] pr-3 last:pr-0'
-const select = 'min-h-11 min-w-[120px] rounded-[10px] border border-field bg-surface px-2.5 text-[15px] disabled:opacity-45'
+// 입력 칸 글자는 16px: iPhone은 그보다 작은 칸을 누르면 화면을 확대한다
+const select = 'min-h-11 min-w-[120px] rounded-[10px] border border-field bg-surface px-2.5 text-base disabled:opacity-45'
 </script>
 
 <template>
@@ -185,7 +186,7 @@ const select = 'min-h-11 min-w-[120px] rounded-[10px] border border-field bg-sur
             <label class="flex items-center gap-1.5 text-sm font-normal text-muted">칸마다
               <input v-model.number="bulkAmount" type="number" min="1" inputmode="numeric"
                 :placeholder="data.dues_grid.monthly_dues ? '남은 회비' : '금액 필수'"
-                class="h-9 w-28 rounded-lg border border-field bg-surface px-2 text-[15px] text-ink" />원
+                class="h-11 w-28 rounded-lg border border-field bg-surface px-2 text-base text-ink" />원
             </label>
           </span>
           <span class="flex gap-2">

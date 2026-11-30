@@ -35,7 +35,7 @@ const row = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t bor
       <h1 class="text-[26px] font-semibold text-brand">공유 계정</h1>
       <p v-if="user.is_staff" class="text-sm leading-relaxed text-muted">
         전체 {{ items?.length ?? '' }}개
-        <a href="/club-admin/club/sharedaccount/" class="underline">관리자 화면에서 관리하기</a>
+        <a href="/club-admin/club/sharedaccount/" class="inline-flex min-h-11 items-center underline">관리자 화면에서 관리하기</a>
       </p>
     </div>
 

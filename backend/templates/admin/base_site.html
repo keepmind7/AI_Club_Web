@@ -116,6 +116,39 @@ h2.menu-title { font-size: 1rem; font-weight: 600; margin: 0 0 10px; }
   .inline-group .tabular td.field-member .select2-container { width: 6.5em !important; }
   .inline-group .tabular .column-applied, .inline-group .tabular td.field-applied { display: none; }
 }
+/* 휴대폰 폭(~767px) 전용
+   - 입력 칸 글자 16px: iPhone은 그보다 작은 칸을 누르면 화면을 확대한다
+   - 누르는 곳은 높이 40px 이상: 머리줄 링크, 경로, 목록 버튼·링크, 메뉴의 '추가', 필터, 저장 버튼
+   - 장부 거래 목록은 모임 칸과 입력한 운영진 칸을 숨겨 가로로 덜 밀리게 */
+@media (max-width: 767px) {
+  input:not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button]):not([type=hidden]), select, textarea,
+  .select2-container .select2-selection--single .select2-selection__rendered { font-size: 16px !important; }
+  #user-tools a, #logout-form button { display: inline-flex; align-items: center; min-height: 40px; padding: 0 4px;
+    border-bottom: 0; text-decoration: underline; text-underline-offset: 3px; }  /* 테두리 밑줄은 키운 칸 아래로 떨어진다 */
+  div.breadcrumbs { padding-block: 4px; }
+  div.breadcrumbs a { display: inline-flex; align-items: center; min-height: 40px; }
+  .object-tools a { display: inline-flex !important; align-items: center; min-height: 40px; box-sizing: border-box; }
+  #changelist .actions .button { min-height: 40px; padding: 0 14px; }
+  #changelist #toolbar form input[type=submit] { min-height: 40px; padding: 0 14px; }
+  #changelist #toolbar form #searchbar { min-height: 40px; }
+  .module table th a, .module table td a, #result_list th a, #result_list td a { display: inline-flex; align-items: center; min-height: 40px; }
+  #result_list td, #result_list th { vertical-align: middle; }
+  #changelist-filter a, #changelist-filter li a { display: block; padding-block: 10px; }
+  .xfull a, .paginator a, .toplinks a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 6px; }
+  #header a.back-to-app, #site-name a { min-height: 40px; box-sizing: border-box; display: inline-flex; align-items: center; }
+  input:is([type=text], [type=number], [type=date], [type=month], [type=email], [type=password], [type=search], :not([type])), select { min-height: 40px !important; box-sizing: border-box; }
+  .select2-container .select2-selection--single { min-height: 40px; display: flex; align-items: center; }
+  #result_list input[type=checkbox], #action-toggle { width: 26px !important; height: 26px !important; }
+  #registrations-group .button.all-present, .field-password_reset a.button { min-height: 40px; display: inline-flex; align-items: center; box-sizing: border-box; }
+  form input[type=checkbox] { width: 22px !important; height: 22px !important; }
+  .selector .selector-chooseall, .selector .selector-clearall { display: inline-flex !important; align-items: center; min-height: 40px; }
+  .selector-chooser :is(a, button) { width: 40px !important; height: 40px !important; background-position: center !important; }
+  .datetimeshortcuts a, caption a, .module caption a {
+    display: inline-flex !important; align-items: center; min-height: 40px; }
+  .submit-row input, .submit-row a { min-height: 44px; }
+  #content .object-tools + * { clear: both; }
+  #result_list .column-event, #result_list .field-event, #result_list .column-creator, #result_list .field-creator { display: none; }
+}
 #registrations-group h2 { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 #registrations-group .button.all-present { padding: 6px 12px; font-size: 0.8125rem; background: #2E6B45; }
 #nav-filter { display: none; } /* 메뉴가 몇 개 안 돼 찾기 칸이 필요 없다 */

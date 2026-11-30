@@ -112,7 +112,7 @@ const textBtn = 'min-h-11 min-w-11 px-1.5 text-[13px] text-muted underline disab
       <div class="flex mx-auto max-w-2xl items-end gap-2 lg:px-10">
         <label for="comment" class="sr-only">댓글</label>
         <textarea id="comment" v-model="comment" rows="1" maxlength="1000" placeholder="댓글 달기"
-          class="max-h-[120px] min-h-11 flex-1 resize-none rounded-[22px] border border-field bg-bg px-3.5 py-[11px] text-[15px] leading-snug placeholder:text-muted [field-sizing:content]"></textarea>
+          class="max-h-[120px] min-h-11 flex-1 resize-none rounded-[22px] border border-field bg-bg px-3.5 py-[10px] text-base leading-snug placeholder:text-muted [field-sizing:content]"></textarea>
         <button type="submit" :disabled="busy || !comment.trim()"
           class="min-h-11 shrink-0 rounded-[22px] bg-accent px-[18px] text-[15px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-45">
           {{ busy ? '등록 중…' : '등록' }}

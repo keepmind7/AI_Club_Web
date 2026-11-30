@@ -204,7 +204,7 @@ class ClubUserAdmin(UserAdmin):
 @admin.register(Member)
 class MemberAdmin(admin.ModelAdmin):
     form = MemberForm
-    list_display = ["name", "user", "email", "phone", "joined_on", "status"]
+    list_display = ["name", "status", "user", "email", "phone", "joined_on"]  # 상태(승인)를 이름 옆에: 휴대폰에서 옆으로 밀지 않게
     list_editable = ["status"]  # 목록에서 바로 바꾸고 '저장'. 승인 대기 → 활동이면 가입일이 오늘로 (save_model)
     list_select_related = ["user"]
     search_fields = ["name", "user__username", "user__email", "phone"]
@@ -369,7 +369,7 @@ class TransactionAdmin(admin.ModelAdmin):
         amount="원 단위 숫자만 써요. 들어온 돈인지 나간 돈인지는 구분으로 정해져요.",
         dues_month="회비일 때만 써요. 예: 2026-11. 여러 달을 한 번에 냈으면 달마다 한 줄씩 넣어요.",
     )
-    list_display = ["date", "category", "amount_text", "member", "event", "dues_month", "memo", "creator"]
+    list_display = ["date", "category", "amount_text", "member", "dues_month", "memo", "event", "creator"]  # 휴대폰에서 모임·입력자는 숨긴다 (base_site.html)
     list_select_related = ["member", "event", "created_by__member"]  # 입력자 칸까지 한 번에
     list_filter = ["category", "date"]
     show_facets = admin.ShowFacets.NEVER
