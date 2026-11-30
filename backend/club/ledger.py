@@ -6,7 +6,7 @@ from django.db.models import Count, Q, Sum
 from django.db.models.functions import TruncMonth
 from django.utils import timezone
 
-from .models import ClubSetting, Registration, Transaction
+from .models import ClubSetting, Member, Registration, Transaction
 
 Category = Transaction.Category
 Reg = Registration
@@ -51,16 +51,26 @@ def dues_status(member, monthly_dues=None, paid=None):
 
 
 def dues_grid(members, monthly_dues, paid, n=12):
-    """회비 표: 최근 n달 × members. 칸은 그 달에 남은 회비(0이면 납부), 가입 전 달은 None. 월 회비가 0원이면 None.
-    paid는 dues_paid() 결과. 대시보드와 관리자 장부 입력 화면이 같이 쓴다."""
-    if not monthly_dues:
-        return None
+    """회비 표: 최근 n달 × members. 대시보드와 관리자 장부 화면이 같이 쓴다. paid는 dues_paid() 결과.
+    행마다 joined(가입한 달), paid(달마다 장부에 넣은 회비 합계), due(달마다 남은 회비, 0이면 납부).
+    장부에 넣은 회비는 월 회비 설정과 관계없이 paid로 늘 보인다. due는 월 회비가 0원이거나 가입 전 달이면 None
+    (기준 금액이 없으면 미납을 판단하지 않는다)."""
     months = recent_months(n)
-    return {"monthly_dues": monthly_dues, "months": months, "rows": [
-        {"member_id": m.id, "name": m.name, "due": [
-            None if month < f"{m.joined_on:%Y-%m}" else max(monthly_dues - paid.get((m.id, month), 0), 0)
-            for month in months]}
-        for m in members]}
+    rows = []
+    for m in members:
+        joined = f"{m.joined_on:%Y-%m}"
+        amounts = [paid.get((m.id, month), 0) for month in months]
+        rows.append({"member_id": m.id, "name": m.name, "status": m.status, "status_label": m.get_status_display(),
+                     "joined": joined, "paid": amounts, "due": [
+                         None if not monthly_dues or month < joined else max(monthly_dues - amount, 0)
+                         for month, amount in zip(months, amounts)]})
+    return {"monthly_dues": monthly_dues, "months": months, "rows": rows}
+
+
+def grid_members():
+    """회비 표에 보일 회원 전체: 활동 회원 먼저, 그다음 승인 대기·휴면·탈퇴 (각각 이름순)."""
+    order = [Member.Status.ACTIVE, Member.Status.PENDING, Member.Status.DORMANT, Member.Status.WITHDRAWN]
+    return sorted(Member.objects.all(), key=lambda m: (order.index(m.status) if m.status in order else len(order), m.name))
 
 
 def counted_regs(**filters):

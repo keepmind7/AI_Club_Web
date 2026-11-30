@@ -40,7 +40,7 @@
     member.value = btn.dataset.member;
     if (window.django?.jQuery) django.jQuery(member).trigger('change');  // 검색 선택칸(select2) 표시도 바꾼다
     field('dues_month').value = btn.dataset.month;
-    field('amount').value = btn.dataset.due;
+    if (btn.dataset.due) field('amount').value = btn.dataset.due;  // 월 회비가 없으면 금액은 직접 적는다
     grid.querySelectorAll('.picked').forEach((b) => b.classList.remove('picked'));
     btn.classList.add('picked');
     row('amount').scrollIntoView({ behavior: 'smooth', block: 'center' });

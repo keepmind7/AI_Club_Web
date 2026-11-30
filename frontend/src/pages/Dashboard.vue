@@ -42,16 +42,26 @@ async function load() {
 }
 watch([year, mon], load, { immediate: true })
 
-// 회비 표: 낸 사람의 미납 칸을 체크하고 한 번에 장부에 넣는다 (거래일 오늘, 금액은 그 달 남은 회비).
+// 회비 표: 회원 전체가 보이고, 낸 사람의 칸을 체크해 한 번에 장부에 넣는다 (거래일 오늘).
+// 금액을 적으면 칸마다 그 금액, 비우면 그 달 남은 회비. 월 회비가 없으면 금액을 꼭 적는다.
 // 한 칸이라도 넣을 수 없으면 서버가 아무것도 넣지 않고 그 칸을 알려 준다.
-type Pick = { member_id: number; name: string; month: string; amount: number }
+type Pick = { member_id: number; name: string; month: string; due: number | null }
 const picks = ref(new Map<string, Pick>()) // 키: "회원id|YYYY-MM"
+const bulkAmount = ref<number | ''>('')
 const confirming = ref(false)
 const payBusy = ref(false)
 const payError = ref('')
 const now = thisMonth()
 const shortMonth = (m: string) => `${Number(m.slice(5))}월`
-const pickTotal = computed(() => [...picks.value.values()].reduce((sum, p) => sum + p.amount, 0))
+const pickTotal = computed(() =>
+  [...picks.value.values()].reduce((sum, p) => sum + (Number(bulkAmount.value) || p.due || 0), 0),
+)
+const canPay = computed(() => picks.value.size > 0 && (!!data.value?.dues_grid.monthly_dues || Number(bulkAmount.value) > 0))
+type Row = Dashboard['dues_grid']['rows'][number]
+// 칸 종류: 낸 달(✓), 가입 전(·), 체크해서 넣을 수 있는 칸
+const cellKind = (r: Row, i: number) =>
+  r.paid[i] && !r.due[i] ? 'paid' : data.value!.dues_grid.months[i] < r.joined ? 'before' : 'open'
+const cellLabel = (r: Row, i: number) => (r.due[i] ? (r.paid[i] ? '일부' : '미납') : '입력')
 
 function toggle(p: Pick) {
   const key = `${p.member_id}|${p.month}`
@@ -66,6 +76,7 @@ async function pay() {
   try {
     const r = await api<{ count: number; total: number }>('/api/dues', 'POST', {
       items: list.map((p) => ({ member_id: p.member_id, month: p.month })),
+      ...(Number(bulkAmount.value) > 0 && { amount: Number(bulkAmount.value) }),
     })
     showToast(`${r.count}칸, ${won(r.total)}을 장부에 넣었어요.`)
     picks.value.clear()
@@ -116,60 +127,73 @@ const select = 'min-h-11 min-w-[120px] rounded-[10px] border border-field bg-sur
 
       <section id="dues-grid" aria-labelledby="grid-title" class="flex scroll-mt-4 flex-col gap-2.5">
         <h2 id="grid-title" :class="h2">회비 납부 현황</h2>
-        <p v-if="!data.dues_grid" class="text-[15px] text-muted">관리자 화면의 운영 설정에서 월 회비를 넣으면 보여요.</p>
-        <template v-else>
-          <p class="text-sm text-muted">
-            최근 12달, 월 회비 {{ won(data.dues_grid.monthly_dues) }}. 낸 사람의 미납 칸을 체크하고 아래 [장부에 넣기]를 누르면 오늘 날짜로 한 번에 들어가요.
-          </p>
-          <p v-if="payError" role="alert" class="text-sm text-warn">{{ payError }}</p>
-          <p v-if="!data.dues_grid.rows.length" class="text-[15px] text-muted">활동 회원이 없어요.</p>
-          <!-- 스크롤 상자만 rtl: 휴대폰에서 처음부터 최근 달(오른쪽 끝)이 보인다. 표 안은 ltr 그대로 -->
-          <div v-else class="w-fit max-w-full overflow-x-auto [direction:rtl]">
-            <table class="border-collapse text-sm tabular-nums [direction:ltr]">
-              <caption class="sr-only">회원별 월별 회비 납부. {{ month(data.dues_grid.months[0]) }}부터 {{ month(now) }}까지</caption>
-              <thead>
-                <tr>
-                  <th scope="col" class="sticky left-0 z-[1] border-b border-line bg-bg py-2 pr-3 text-left font-medium text-muted">회원</th>
-                  <th v-for="m in data.dues_grid.months" :key="m" scope="col"
-                    class="min-w-12 border-b border-line px-1 py-2 text-center font-medium text-muted" :title="month(m)">
-                    <span v-if="m.endsWith('-01') || m === data.dues_grid.months[0]" class="block text-[11px]">{{ m.slice(0, 4) }}</span>
-                    {{ shortMonth(m) }}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="r in data.dues_grid.rows" :key="r.member_id">
-                  <th scope="row" class="sticky left-0 z-[1] max-w-[7em] truncate border-b border-line-soft bg-bg py-1 pr-3 text-left font-medium">{{ r.name }}</th>
-                  <td v-for="(due, i) in r.due" :key="i" class="border-b border-line-soft p-0.5 text-center">
-                    <span v-if="due === null" class="text-field" aria-label="가입 전">·</span>
-                    <span v-else-if="due === 0" class="inline-flex size-10 items-center justify-center rounded-lg bg-ok-soft font-bold text-ok"
-                      :aria-label="`${month(data.dues_grid.months[i])} 납부`">✓</span>
-                    <label v-else
-                      class="inline-flex h-10 min-w-12 cursor-pointer items-center justify-center gap-1 rounded-lg border px-1 text-xs font-bold
-                        has-checked:border-accent has-checked:bg-accent-soft has-checked:text-accent-ink"
-                      :class="data.dues_grid.months[i] === now ? 'border-field text-muted' : 'border-warn/40 bg-warn-soft text-warn'">
-                      <input type="checkbox" class="size-4 accent-accent" :disabled="payBusy"
-                        :checked="picks.has(`${r.member_id}|${data.dues_grid.months[i]}`)"
-                        :aria-label="`${r.name} ${month(data.dues_grid.months[i])} 미납 ${won(due)}`"
-                        @change="toggle({ member_id: r.member_id, name: r.name, month: data.dues_grid.months[i], amount: due })" />
-                      {{ due < data.dues_grid.monthly_dues ? '일부' : '미납' }}
-                    </label>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <!-- 체크한 칸이 있으면 화면 아래에 붙는 넣기 줄 -->
-          <div v-if="picks.size" class="sticky bottom-[calc(72px+env(safe-area-inset-bottom))] z-10 flex flex-wrap items-center justify-between gap-2
-            rounded-xl border border-line bg-surface px-4 py-3 shadow-lg lg:bottom-4">
-            <span class="text-[15px] font-medium">{{ picks.size }}칸 · {{ won(pickTotal) }}</span>
-            <span class="flex gap-2">
-              <button type="button" class="min-h-11 rounded-[10px] border border-field px-3.5 text-[15px]" :disabled="payBusy" @click="picks.clear()">선택 해제</button>
-              <button type="button" class="min-h-11 rounded-[10px] bg-accent px-4 text-[15px] font-bold text-white disabled:opacity-45"
-                :disabled="payBusy" @click="confirming = true">장부에 넣기</button>
-            </span>
-          </div>
-        </template>
+        <p class="text-sm text-muted">
+          최근 12달 · 회원 {{ data.dues_grid.rows.length }}명.
+          <template v-if="data.dues_grid.monthly_dues">월 회비 {{ won(data.dues_grid.monthly_dues) }}. ✓는 낸 달, 미납·일부는 덜 낸 달이에요.</template>
+          <template v-else><b class="text-ink-2">월 회비가 정해지지 않아</b> 미납은 표시하지 않고, 장부에 넣은 회비를 ✓와 금액으로 보여요.
+            관리자 화면의 운영 설정에서 월 회비를 넣으면 미납도 보여요.</template>
+          낸 사람의 칸을 체크하고 [장부에 넣기]를 누르면 오늘 날짜로 한 번에 들어가요.
+        </p>
+        <p v-if="payError" role="alert" class="text-sm text-warn">{{ payError }}</p>
+        <p v-if="!data.dues_grid.rows.length" class="text-[15px] text-muted">회원이 없어요.</p>
+        <!-- 스크롤 상자만 rtl: 휴대폰에서 처음부터 최근 달(오른쪽 끝)이 보인다. 표 안은 ltr 그대로 -->
+        <div v-else class="w-fit max-w-full overflow-x-auto [direction:rtl]">
+          <table class="border-collapse text-sm tabular-nums [direction:ltr]">
+            <caption class="sr-only">회원별 월별 회비 납부. {{ month(data.dues_grid.months[0]) }}부터 {{ month(now) }}까지</caption>
+            <thead>
+              <tr>
+                <th scope="col" class="sticky left-0 z-[1] border-b border-line bg-bg py-2 pr-3 text-left font-medium text-muted">회원</th>
+                <th v-for="m in data.dues_grid.months" :key="m" scope="col"
+                  class="min-w-12 border-b border-line px-1 py-2 text-center font-medium text-muted" :title="month(m)">
+                  <span v-if="m.endsWith('-01') || m === data.dues_grid.months[0]" class="block text-[11px]">{{ m.slice(0, 4) }}</span>
+                  {{ shortMonth(m) }}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in data.dues_grid.rows" :key="r.member_id">
+                <th scope="row" class="sticky left-0 z-[1] max-w-[9em] border-b border-line-soft bg-bg py-1 pr-3 text-left font-medium">
+                  <span class="block truncate">{{ r.name }}</span>
+                  <span v-if="r.status !== 'active'" class="text-[11px] font-normal text-muted">{{ r.status_label }}</span>
+                </th>
+                <td v-for="(m, i) in data.dues_grid.months" :key="m" class="border-b border-line-soft p-0.5 text-center">
+                  <span v-if="cellKind(r, i) === 'paid'"
+                    class="inline-flex h-10 min-w-10 flex-col items-center justify-center rounded-lg bg-ok-soft px-1 font-bold leading-none text-ok"
+                    :title="won(r.paid[i])" :aria-label="`${month(m)} 납부 ${won(r.paid[i])}`">
+                    ✓<span v-if="!data.dues_grid.monthly_dues" class="mt-0.5 text-[10px] font-medium">{{ r.paid[i].toLocaleString('ko-KR') }}</span>
+                  </span>
+                  <span v-else-if="cellKind(r, i) === 'before'" class="text-field" aria-label="가입 전">·</span>
+                  <label v-else
+                    class="inline-flex h-10 min-w-12 cursor-pointer items-center justify-center gap-1 rounded-lg border px-1 text-xs font-bold
+                      has-checked:border-accent has-checked:bg-accent-soft has-checked:text-accent-ink"
+                    :class="r.due[i] && m !== now ? 'border-warn/40 bg-warn-soft text-warn' : 'border-field text-muted'">
+                    <input type="checkbox" class="size-4 accent-accent" :disabled="payBusy"
+                      :checked="picks.has(`${r.member_id}|${m}`)" :aria-label="`${r.name} ${month(m)} ${cellLabel(r, i)}`"
+                      @change="toggle({ member_id: r.member_id, name: r.name, month: m, due: r.due[i] })" />
+                    {{ cellLabel(r, i) }}
+                  </label>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <!-- 체크한 칸이 있으면 화면 아래에 붙는 넣기 줄 -->
+        <div v-if="picks.size" class="sticky bottom-[calc(72px+env(safe-area-inset-bottom))] z-10 flex flex-wrap items-center justify-between gap-2
+          rounded-xl border border-line bg-surface px-4 py-3 shadow-lg lg:bottom-4">
+          <span class="flex flex-wrap items-center gap-2 text-[15px] font-medium">
+            {{ picks.size }}칸 · {{ won(pickTotal) }}
+            <label class="flex items-center gap-1.5 text-sm font-normal text-muted">칸마다
+              <input v-model.number="bulkAmount" type="number" min="1" inputmode="numeric"
+                :placeholder="data.dues_grid.monthly_dues ? '남은 회비' : '금액 필수'"
+                class="h-9 w-28 rounded-lg border border-field bg-surface px-2 text-[15px] text-ink" />원
+            </label>
+          </span>
+          <span class="flex gap-2">
+            <button type="button" class="min-h-11 rounded-[10px] border border-field px-3.5 text-[15px]" :disabled="payBusy" @click="picks.clear()">선택 해제</button>
+            <button type="button" class="min-h-11 rounded-[10px] bg-accent px-4 text-[15px] font-bold text-white disabled:opacity-45"
+              :disabled="payBusy || !canPay" @click="confirming = true">장부에 넣기</button>
+          </span>
+        </div>
       </section>
 
       <div class="flex flex-wrap gap-x-10 gap-y-7">

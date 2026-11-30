@@ -481,7 +481,7 @@ class LedgerTests(TestCase):
                              ({"items": [{"member_id": lee.id, "month": this}], "date": "2999-01-01"}, 400),  # 미래 거래일
                              ({"items": [{"member_id": lee.id, "month": this}], "date": "11/30"}, 400),
                              ({"items": []}, 400), ({"member_id": lee.id, "month": this}, 400),
-                             ({"items": [{"member_id": dormant.id, "month": prev}]}, 404),
+                             ({"items": [{"member_id": 999999, "month": prev}]}, 404),  # 없는 회원
                              ({"items": [{"member_id": str(lee.id), "month": this}]}, 404)]:
             self.assertEqual(c.post("/api/dues", body, format="json").status_code, status, body)
         self.assertEqual(client_for(self.kim).post("/api/dues", {"items": [{"member_id": lee.id, "month": this}]},
@@ -490,13 +490,23 @@ class LedgerTests(TestCase):
         res = dues((lee, this), date=f"{self.prev:%Y-%m-%d}")  # 거래일을 고를 수 있다
         self.assertEqual(res.status_code, 201)
         self.assertEqual(Transaction.objects.latest("id").date, self.prev)
+        # 표에는 회원 전체가 보인다 (활동 먼저, 다른 상태는 표시). 휴면 회원 회비도 넣을 수 있다
+        rows = self.dashboard()["dues_grid"]["rows"]
+        self.assertEqual([(r["name"], r["status"]) for r in rows][-1], ("sleep", "dormant"))
+        self.assertEqual(dues((dormant, prev), amount=7000).json(), {"count": 1, "total": 7000})  # 금액을 적으면 그 금액
+        self.assertEqual(dues((dormant, this), amount=0).status_code, 400)
 
     def test_zero_monthly_dues_means_no_dues(self):
         ClubSetting.objects.filter(pk=1).update(monthly_dues=0)
         self.assertEqual(self.dashboard()["unpaid_dues"], [])
-        self.assertIsNone(self.dashboard()["dues_grid"])
-        self.assertEqual(client_for(self.staff).post("/api/dues", {"items": [{"member_id": self.kim.id, "month": f"{self.prev:%Y-%m}"}]},
-                                                     format="json").status_code, 400)
+        # 월 회비가 없어도 장부에 넣은 회비는 표에 보이고, 미납은 판단하지 않는다
+        Transaction.objects.create(category=C.DUES, amount=3000, member=self.kim, dues_month=f"{self.prev:%Y-%m}")
+        row = next(r for r in self.dashboard()["dues_grid"]["rows"] if r["name"] == "김철수")
+        self.assertEqual((row["paid"][-2:], row["due"][-2:]), ([3000, 0], [None, None]))
+        item = {"items": [{"member_id": self.kim.id, "month": f"{self.today:%Y-%m}"}]}
+        c = client_for(self.staff)
+        self.assertEqual(c.post("/api/dues", item, format="json").status_code, 400)  # 금액도 월 회비도 없으면 넣을 수 없다
+        self.assertEqual(c.post("/api/dues", {**item, "amount": 5000}, format="json").json(), {"count": 1, "total": 5000})
         pay = client_for(self.kim).get("/api/me/payments").json()
         self.assertEqual((pay["monthly_dues"], pay["dues"]), (0, []))
 
@@ -694,7 +704,9 @@ class AdminPagesTests(TestCase):
                                                            "event": past.id, "dues_month": "2026-11", "memo": ""})
         self.assertEqual(res.status_code, 302)
         self.assertEqual((Transaction.objects.get().category, Transaction.objects.get().dues_month), ("venue", ""))
-        self.assertNotContains(c.get("/club-admin/club/transaction/add/"), 'id="dues-grid-admin"')  # 월 회비 0원: 표 없음
+        # 월 회비가 없어도 표는 보인다 (장부에 넣은 회비를 금액으로, 칸을 체크하고 금액을 적어 넣는다)
+        self.assertContains(c.get("/club-admin/club/transaction/add/"), 'id="dues-grid-admin"')
+        self.assertContains(c.get("/club-admin/club/transaction/"), "월 회비가 정해지지 않아")
         ClubSetting.objects.create(pk=1, monthly_dues=10000)
         this = f"{timezone.localdate():%Y-%m}"
         add = c.get("/club-admin/club/transaction/add/")  # 회비를 고르면 보이는 회원×월 표. 미납 칸이 입력 칸을 채운다

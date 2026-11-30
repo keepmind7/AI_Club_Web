@@ -62,12 +62,21 @@ export interface Dashboard {
   unpaid_dues: { member_id: number; name: string; months: string[] }[]
   attendance: { member_id: number; name: string; total: number; present: number; rate: number | null }[]
   pending_signups: number
-  // 최근 12달 회비 표. due는 달마다 남은 회비(0이면 납부), 가입 전 달은 null. 월 회비가 0원이면 null.
+  // 최근 12달 회비 표, 회원 전체(활동 먼저). paid는 달마다 장부에 넣은 회비, due는 남은 회비(0이면 납부).
+  // due는 월 회비가 0원이거나 가입 전 달이면 null (월 회비가 없으면 미납을 판단하지 않는다).
   dues_grid: {
     monthly_dues: number
     months: string[]
-    rows: { member_id: number; name: string; due: (number | null)[] }[]
-  } | null
+    rows: {
+      member_id: number
+      name: string
+      status: 'active' | 'pending' | 'dormant' | 'withdrawn'
+      status_label: string
+      joined: string
+      paid: number[]
+      due: (number | null)[]
+    }[]
+  }
 }
 
 export interface SharedAccount {

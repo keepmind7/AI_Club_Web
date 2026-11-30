@@ -476,7 +476,7 @@ def dashboard(request):
     active = list(Member.objects.filter(status=Member.Status.ACTIVE))
     # 회원마다 질의하지 않고 활동 회원 전체의 회비·출석을 한 번씩만 센다.
     monthly_dues = ClubSetting.get().monthly_dues
-    paid = ledger.dues_paid(member__status=Member.Status.ACTIVE)
+    paid = ledger.dues_paid()  # 회비 표는 회원 전체를 보여 주므로 모두. 미납 목록은 아래에서 활동 회원만 본다
     counts = ledger.attendance_counts(member__status=Member.Status.ACTIVE, **period)
     data["unpaid_dues"] = []
     for m in active:
@@ -491,7 +491,7 @@ def dashboard(request):
                                    "rate": ledger.rate(present, total)})
     data["pending_signups"] = Member.objects.filter(status=Member.Status.PENDING).count()
     # 회비 납부 표. 위 미납 목록과 같은 paid로 계산해 질의를 늘리지 않는다.
-    data["dues_grid"] = ledger.dues_grid(active, monthly_dues, paid)
+    data["dues_grid"] = ledger.dues_grid(ledger.grid_members(), monthly_dues, paid)
     return Response(data)
 
 
@@ -502,8 +502,10 @@ DUES_BULK_LIMIT = 500  # 한 번에 넣을 수 있는 칸 수 (회원 30명 × 1
 @api_view(["POST"])
 @permission_classes([ActiveMember, StaffOnly])
 def dues_record(request):
-    """회비 표에서 체크한 칸들({"items": [{"member_id", "month"}], "date"?})의 남은 회비를 장부에 회비 거래로 한 번에 넣는다.
-    대시보드와 관리자 장부 목록이 같이 쓴다. 거래일은 date(YYYY-MM-DD, 오늘 이전), 없으면 오늘.
+    """회비 표에서 체크한 칸들({"items": [{"member_id", "month"}], "date"?, "amount"?})을 장부에 회비 거래로 한 번에 넣는다.
+    대시보드와 관리자 장부 목록이 같이 쓴다. 회원 상태와 관계없이 넣을 수 있다(표에 회원 전체가 보인다).
+    - date: 거래일 YYYY-MM-DD(오늘 이전). 없으면 오늘.
+    - amount: 칸마다 넣을 금액. 없으면 그 달 남은 회비(월 회비가 있어야 한다).
     한 칸이라도 넣을 수 없으면(이미 냄, 가입 전 달 등) 아무것도 넣지 않고 그 칸을 알려 준다."""
     body = request.data if isinstance(request.data, dict) else {}
     items = body.get("items")
@@ -518,16 +520,19 @@ def dues_record(request):
         day = None
     if day is None or day > today:
         return error("거래일은 오늘이나 그 전 날짜로 골라 주세요.")
+    amount = body.get("amount")
+    if amount is not None and not (type(amount) is int and 1 <= amount <= 10_000_000):
+        return error("금액은 1원 이상 숫자로 적어 주세요.")
     ids = {i.get("member_id") for i in items if type(i.get("member_id")) is int}
-    members = Member.objects.filter(pk__in=ids, status=Member.Status.ACTIVE).in_bulk()
+    members = Member.objects.filter(pk__in=ids).in_bulk()
     if not all(type(i.get("member_id")) is int and i["member_id"] in members for i in items):
-        return error("활동 중인 회원을 찾을 수 없어요.", 404)
+        return error("회원을 찾을 수 없어요.", 404)
     pairs = [(members[i["member_id"]], i["month"]) for i in items]
     if len({(m.id, month) for m, month in pairs}) != len(pairs):
         return error("같은 칸이 두 번 들어 있어요.")
     monthly_dues = ClubSetting.get().monthly_dues
-    if not monthly_dues:
-        return error("운영 설정에서 월 회비를 먼저 넣어 주세요.")
+    if not monthly_dues and amount is None:
+        return error("월 회비가 정해지지 않았어요. 칸마다 넣을 금액을 적거나, 운영 설정에서 월 회비를 넣어 주세요.")
     # IMMEDIATE 트랜잭션: 두 번 눌러도(운영진 둘이 동시에 넣어도) 회비는 한 번만 들어간다.
     with transaction.atomic():
         paid = ledger.dues_paid(member_id__in=members)
@@ -535,10 +540,10 @@ def dues_record(request):
         for m, month in pairs:
             if month not in ledger.month_range(m.joined_on):
                 return error(f"{m.name} {month}: 가입한 달부터 이번 달까지만 넣을 수 있어요.")
-            due = monthly_dues - paid.get((m.id, month), 0)
-            if due <= 0:
+            due = monthly_dues - paid.get((m.id, month), 0) if monthly_dues else None
+            if due is not None and due <= 0:
                 return error(f"{m.name} {month}: 이미 낸 달이에요.")
-            rows.append(Transaction(date=day, category=Transaction.Category.DUES, amount=due, member=m,
+            rows.append(Transaction(date=day, category=Transaction.Category.DUES, amount=amount or due, member=m,
                                     dues_month=month, memo=DUES_MEMO, created_by=request.user))
         Transaction.objects.bulk_create(rows)
     return Response({"count": len(rows), "total": sum(r.amount for r in rows)}, status=201)
