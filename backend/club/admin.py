@@ -408,6 +408,8 @@ class TransactionAdmin(admin.ModelAdmin):
                 kind = "paid" if p and not due else "before" if mo < r["joined"] else "open"
                 label = ("일부" if p else "미납") if due else "입력"  # 월 회비가 없으면 미납을 판단하지 않는다
                 r["cells"].append({"month": mo, "due": due or "", "paid_text": f"{p:,}", "kind": kind, "label": label})
+        # 접었을 때 제목 옆에 보이는 미납 칸 수 (월 회비가 있어야 미납을 판단한다)
+        grid["unpaid_cells"] = sum(1 for r in grid["rows"] for c in r["cells"] if c["kind"] == "open" and c["due"])
         return {"monthly_dues": dues, "dues_grid": grid}
 
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):

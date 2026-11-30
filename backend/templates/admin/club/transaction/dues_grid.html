@@ -7,7 +7,16 @@
 {% endcomment %}
 <style>
 #dues-grid-admin { clear: both; margin: 8px 0 24px; padding: 14px 16px; border: 1px solid #D5D8DE; border-radius: 12px; background: #fff; }
-#dues-grid-admin h2 { margin: 0 0 4px; padding: 0; background: none; font-size: 1rem; color: #0047AB; }
+#dues-grid-admin h2 { margin: 0; padding: 0; background: none; font-size: 1rem; color: #0047AB; }
+/* 접기·펼치기: 제목 줄 전체가 누르는 곳 */
+#dues-grid-admin summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin: -6px 0; cursor: pointer; list-style: none; }
+#dues-grid-admin summary::-webkit-details-marker { display: none; }
+#dues-grid-admin[open] summary { margin-bottom: 4px; }
+#dues-grid-admin .summary-meta { display: flex; align-items: center; gap: 8px; color: #5B6270; font-size: 0.8125rem; white-space: nowrap; }
+#dues-grid-admin .summary-meta b { color: #B42318; }
+#dues-grid-admin .chev { display: inline-block; font-size: 1.25rem; line-height: 1; transition: transform 0.15s; }
+#dues-grid-admin[open] .chev { transform: rotate(90deg); }
+#dues-grid-admin[open] .when-closed, #dues-grid-admin:not([open]) .when-open { display: none; }
 #dues-grid-admin p.help { margin: 0 0 10px; }
 #dues-grid-admin .grid-wrap { display: flex; width: fit-content; max-width: 100%; }
 #dues-grid-admin .scroll { min-width: 0; overflow-x: auto; direction: rtl; } /* 달 부분만 스크롤. 좁은 화면에서 최근 달부터 */
@@ -44,8 +53,10 @@
 }
 </style>
 {% with monthly=dues_grid.monthly_dues %}
-<div id="dues-grid-admin"{% if in_form %} hidden{% endif %}>
-  <h2>회비 납부 현황</h2>
+<details id="dues-grid-admin" open{% if in_form %} hidden{% endif %}>
+  <summary><h2>회비 납부 현황</h2>
+    <span class="summary-meta">{% if dues_grid.unpaid_cells %}<b>미납 {{ dues_grid.unpaid_cells }}칸</b>{% endif %}<span class="when-open">접기</span><span class="when-closed">펼치기</span><span class="chev" aria-hidden="true">›</span></span>
+  </summary>
   <p class="help">최근 12달 · 회원 {{ dues_grid.rows|length }}명.
     {% if monthly %}월 회비 {{ dues_grid.monthly_dues_text }}. ✓는 낸 달, 미납·일부는 덜 낸 달이에요.
     {% else %}<strong>월 회비가 정해지지 않아</strong> 미납은 표시하지 않고, 장부에 넣은 회비를 ✓와 금액으로 보여요. <a href="{% url 'admin:club_clubsetting_changelist' %}">운영 설정</a>에서 월 회비를 넣으면 미납도 보여요.{% endif %}
@@ -144,5 +155,13 @@
   </script>
   {% endif %}
   {% else %}<p>회원이 없어요. 회원 계정 메뉴에서 회원을 추가하거나 가입을 승인해 주세요.</p>{% endif %}
-</div>
+</details>
+<script>
+/* 접힘·펼침을 기억한다 (장부 목록과 입력 화면 공통). 처음에는 펼쳐 둔다. */
+(() => {
+  const d = document.getElementById('dues-grid-admin');
+  if (localStorage.getItem('dues-grid-open') === '0') d.open = false;
+  d.addEventListener('toggle', () => localStorage.setItem('dues-grid-open', d.open ? '1' : '0'));
+})();
+</script>
 {% endwith %}

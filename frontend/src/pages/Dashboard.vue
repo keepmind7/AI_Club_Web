@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { api } from '../api'
 import BackHeader from '../components/BackHeader.vue'
 import BottomSheet from '../components/BottomSheet.vue'
+import Chevron from '../components/Chevron.vue'
 import { category, month, thisMonth, won } from '../format'
 import { showToast } from '../toast'
 import type { Category, Dashboard } from '../types'
@@ -58,6 +59,14 @@ const pickTotal = computed(() =>
 )
 const canPay = computed(() => picks.value.size > 0 && (!!data.value?.dues_grid.monthly_dues || Number(bulkAmount.value) > 0))
 type Row = Dashboard['dues_grid']['rows'][number]
+// 회비 표 접기·펼치기. 처음에는 펼친다. 운영 탭 바로 가기(#dues-grid)로 오면 늘 펼친다.
+const gridOpen = ref(route.hash === '#dues-grid' || localStorage.getItem('dues-grid-open') !== '0')
+function onGridToggle(e: Event) {
+  gridOpen.value = (e.target as HTMLDetailsElement).open
+  localStorage.setItem('dues-grid-open', gridOpen.value ? '1' : '0')
+}
+// 접었을 때 제목 옆에 보이는 미납 칸 수 (월 회비가 있어야 미납을 판단한다)
+const unpaidCells = computed(() => data.value?.dues_grid.rows.reduce((n, r) => n + r.due.filter((d) => d).length, 0) ?? 0)
 // 칸 종류: 낸 달(✓), 가입 전(·), 체크해서 넣을 수 있는 칸
 const cellKind = (r: Row, i: number) =>
   r.paid[i] && !r.due[i] ? 'paid' : data.value!.dues_grid.months[i] < r.joined ? 'before' : 'open'
@@ -126,8 +135,18 @@ const select = 'min-h-11 min-w-[120px] rounded-[10px] border border-field bg-sur
         </ul>
       </section>
 
-      <section id="dues-grid" aria-labelledby="grid-title" class="flex scroll-mt-4 flex-col gap-2.5">
-        <h2 id="grid-title" :class="h2">회비 납부 현황</h2>
+      <section id="dues-grid" aria-labelledby="grid-title" class="scroll-mt-4">
+        <!-- 접고 펼 수 있다. 상태는 기억하고, 운영 탭의 바로 가기(#dues-grid)로 오면 늘 펼친다 -->
+        <details :open="gridOpen" class="group" @toggle="onGridToggle">
+        <summary class="-my-1.5 flex min-h-11 cursor-pointer list-none items-center justify-between gap-3">
+          <h2 id="grid-title" :class="h2">회비 납부 현황</h2>
+          <span class="flex shrink-0 items-center gap-2 text-sm text-muted">
+            <b v-if="unpaidCells" class="text-warn">미납 {{ unpaidCells }}칸</b>
+            {{ gridOpen ? '접기' : '펼치기' }}
+            <span class="transition-transform group-open:rotate-90"><Chevron /></span>
+          </span>
+        </summary>
+        <div class="mt-2.5 flex flex-col gap-2.5">
         <p class="text-sm text-muted">
           최근 12달 · 회원 {{ data.dues_grid.rows.length }}명.
           <template v-if="data.dues_grid.monthly_dues">월 회비 {{ won(data.dues_grid.monthly_dues) }}. ✓는 낸 달, 미납·일부는 덜 낸 달이에요.</template>
@@ -206,6 +225,8 @@ const select = 'min-h-11 min-w-[120px] rounded-[10px] border border-field bg-sur
               :disabled="payBusy || !canPay" @click="confirming = true">장부에 넣기</button>
           </span>
         </div>
+        </div>
+        </details>
       </section>
 
       <div class="flex flex-wrap gap-x-10 gap-y-7">
