@@ -9,6 +9,7 @@ const props = defineProps<{ id?: string }>()
 const router = useRouter()
 const title = ref('')
 const body = ref('')
+const anonymous = ref(false) // 새 글만. 쓴 뒤에는 바꿀 수 없다
 const loading = ref(!!props.id)
 const ready = ref(!props.id) // 수정 권한이 확인된 뒤에만 폼을 보인다 (api 헬퍼는 403이면 로그인 화면으로 보낸다)
 const error = ref('')
@@ -31,7 +32,7 @@ async function submit() {
   error.value = ''
   try {
     const path = props.id ? `/api/posts/${props.id}/edit` : '/api/posts'
-    const p = await api<PostDetail>(path, 'POST', { title: title.value, body: body.value })
+    const p = await api<PostDetail>(path, 'POST', { title: title.value, body: body.value, anonymous: anonymous.value })
     router.replace(`/board/${p.id}`)
   } catch (e) {
     error.value = (e as Error).message
@@ -60,6 +61,11 @@ async function submit() {
         <label for="title" class="sr-only">제목</label>
         <input id="title" v-model="title" required maxlength="100" placeholder="제목" autocomplete="off"
           class="min-h-14 border-b border-line bg-transparent text-[21px] font-semibold placeholder:text-muted focus:border-accent focus-visible:outline-offset-0" />
+        <label v-if="!id" class="flex min-h-11 items-center gap-2 self-start text-[15px] text-ink-2">
+          <input v-model="anonymous" type="checkbox" class="size-5 accent-accent" />
+          익명으로 등록
+          <span v-if="anonymous" class="text-[13px] text-muted">이름 대신 '익명'으로 보여요. 운영진은 관리자 화면에서 작성자를 볼 수 있어요.</span>
+        </label>
         <label for="body" class="sr-only">본문</label>
         <textarea id="body" v-model="body" required maxlength="5000" placeholder="내용"
           class="mt-3.5 min-h-[50dvh] flex-1 resize-none bg-transparent text-base leading-[1.75] placeholder:text-muted focus-visible:outline-offset-0"></textarea>

@@ -26,4 +26,5 @@ urlpatterns = [
     path("api/posts/<int:pk>/comments", api.comment_create),
     path("api/comments/<int:pk>/delete", api.comment_delete),
     path("api/dashboard", api.dashboard),
+    path("api/dues", api.dues_record),
 ]

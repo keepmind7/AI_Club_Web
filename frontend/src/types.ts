@@ -39,7 +39,7 @@ export interface MyAttendance {
   records: { event_id: number; title: string; starts_at: string; attendance: AttendanceMark }[]
 }
 
-export type Category = 'dues' | 'other_income' | 'expense'
+export type Category = 'dues' | 'other_income' | 'venue' | 'expense'
 
 export interface MyPayments {
   monthly_dues: number
@@ -62,6 +62,12 @@ export interface Dashboard {
   unpaid_dues: { member_id: number; name: string; months: string[] }[]
   attendance: { member_id: number; name: string; total: number; present: number; rate: number | null }[]
   pending_signups: number
+  // 최근 12달 회비 표. due는 달마다 남은 회비(0이면 납부), 가입 전 달은 null. 월 회비가 0원이면 null.
+  dues_grid: {
+    monthly_dues: number
+    months: string[]
+    rows: { member_id: number; name: string; due: (number | null)[] }[]
+  } | null
 }
 
 export interface SharedAccount {

@@ -3,7 +3,9 @@ import { nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../api'
 import BackHeader from '../components/BackHeader.vue'
-import { category, month, won } from '../format'
+import BottomSheet from '../components/BottomSheet.vue'
+import { category, month, thisMonth, won } from '../format'
+import { showToast } from '../toast'
 import type { Category, Dashboard } from '../types'
 
 const route = useRoute()
@@ -17,30 +19,57 @@ const mon = ref('')
 const thisYear = new Date().getFullYear()
 const years = Array.from({ length: 5 }, (_, i) => String(thisYear - i))
 
-watch(
-  [year, mon],
-  async (_, __, onCleanup) => {
-    // 기간을 다시 바꾸면 이전 요청의 응답은 버린다.
-    let stale = false
-    onCleanup(() => (stale = true))
-    loading.value = true
-    error.value = ''
-    const first = !data.value
-    const q = year.value ? `?year=${year.value}${mon.value ? `&month=${mon.value}` : ''}` : ''
-    try {
-      const d = await api<Dashboard>('/api/dashboard' + q)
-      if (stale) return
-      data.value = d
-      // 운영 탭의 "회비 미납" 등에서 #구역으로 왔으면 그리고 나서 그 구역으로 내려간다.
-      if (first && route.hash) nextTick(() => document.querySelector(route.hash)?.scrollIntoView())
-    } catch (e) {
-      if (!stale) error.value = (e as Error).message
-    } finally {
-      if (!stale) loading.value = false
+// 기간을 다시 바꾸거나 회비를 넣어 다시 받으면 이전 요청의 응답은 버린다.
+let request = 0
+async function load() {
+  const id = ++request
+  const stale = () => id !== request
+  loading.value = true
+  error.value = ''
+  const first = !data.value
+  const q = year.value ? `?year=${year.value}${mon.value ? `&month=${mon.value}` : ''}` : ''
+  try {
+    const d = await api<Dashboard>('/api/dashboard' + q)
+    if (stale()) return
+    data.value = d
+    // 운영 탭의 "회비 미납" 등에서 #구역으로 왔으면 그리고 나서 그 구역으로 내려간다.
+    if (first) {
+      nextTick(() => {
+        if (gridBox.value) gridBox.value.scrollLeft = gridBox.value.scrollWidth
+        if (route.hash) document.querySelector(route.hash)?.scrollIntoView()
+      })
     }
-  },
-  { immediate: true },
-)
+  } catch (e) {
+    if (!stale()) error.value = (e as Error).message
+  } finally {
+    if (!stale()) loading.value = false
+  }
+}
+watch([year, mon], load, { immediate: true })
+
+// 회비 표: 미납 칸을 누르면 확인 후 그 달 남은 회비를 장부에 넣는다 (거래일 오늘).
+const gridBox = ref<HTMLElement>() // 휴대폰에서 최근 달이 보이게 처음에 오른쪽 끝으로 스크롤
+const paying = ref<{ member_id: number; name: string; month: string; amount: number } | null>(null)
+const payBusy = ref(false)
+const payError = ref('')
+const now = thisMonth()
+const shortMonth = (m: string) => `${Number(m.slice(5))}월`
+
+async function pay() {
+  const p = paying.value!
+  payBusy.value = true
+  payError.value = ''
+  try {
+    await api('/api/dues', 'POST', { member_id: p.member_id, month: p.month })
+    showToast(`${p.name} ${month(p.month)} 회비를 넣었어요.`)
+    await load() // 잔액·미납 목록·표를 함께 새로
+  } catch (e) {
+    payError.value = (e as Error).message
+  } finally {
+    payBusy.value = false
+    paying.value = null
+  }
+}
 
 const categories = Object.keys(category) as Category[]
 const h2 = 'text-xl font-semibold text-brand'
@@ -76,6 +105,50 @@ const select = 'min-h-11 min-w-[120px] rounded-[10px] border border-field bg-sur
             <span class="text-ink-2">{{ u.months.map(month).join(', ') }}</span>
           </li>
         </ul>
+      </section>
+
+      <section id="dues-grid" aria-labelledby="grid-title" class="flex scroll-mt-4 flex-col gap-2.5">
+        <h2 id="grid-title" :class="h2">회비 납부 현황</h2>
+        <p v-if="!data.dues_grid" class="text-[15px] text-muted">관리자 화면의 운영 설정에서 월 회비를 넣으면 보여요.</p>
+        <template v-else>
+          <p class="text-sm text-muted">
+            최근 12달, 월 회비 {{ won(data.dues_grid.monthly_dues) }}. 미납 칸을 누르면 그 달 회비를 오늘 날짜로 장부에 넣어요.
+          </p>
+          <p v-if="payError" role="alert" class="text-sm text-warn">{{ payError }}</p>
+          <p v-if="!data.dues_grid.rows.length" class="text-[15px] text-muted">활동 회원이 없어요.</p>
+          <div v-else ref="gridBox" class="overflow-x-auto">
+            <table class="border-collapse text-sm tabular-nums">
+              <caption class="sr-only">회원별 월별 회비 납부. {{ month(data.dues_grid.months[0]) }}부터 {{ month(now) }}까지</caption>
+              <thead>
+                <tr>
+                  <th scope="col" class="sticky left-0 z-[1] border-b border-line bg-bg py-2 pr-3 text-left font-medium text-muted">회원</th>
+                  <th v-for="m in data.dues_grid.months" :key="m" scope="col"
+                    class="min-w-12 border-b border-line px-1 py-2 text-center font-medium text-muted" :title="month(m)">
+                    <span v-if="m.endsWith('-01') || m === data.dues_grid.months[0]" class="block text-[11px]">{{ m.slice(0, 4) }}</span>
+                    {{ shortMonth(m) }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in data.dues_grid.rows" :key="r.member_id">
+                  <th scope="row" class="sticky left-0 z-[1] max-w-[7em] truncate border-b border-line-soft bg-bg py-1 pr-3 text-left font-medium">{{ r.name }}</th>
+                  <td v-for="(due, i) in r.due" :key="i" class="border-b border-line-soft p-0.5 text-center">
+                    <span v-if="due === null" class="text-field" aria-label="가입 전">·</span>
+                    <span v-else-if="due === 0" class="inline-flex size-10 items-center justify-center rounded-lg bg-ok-soft font-bold text-ok"
+                      :aria-label="`${month(data.dues_grid.months[i])} 납부`">✓</span>
+                    <button v-else type="button" :disabled="payBusy"
+                      class="inline-flex size-10 items-center justify-center rounded-lg border text-xs font-bold disabled:opacity-45"
+                      :class="data.dues_grid.months[i] === now ? 'border-field text-muted' : 'border-warn/40 bg-warn-soft text-warn'"
+                      :aria-label="`${r.name} ${month(data.dues_grid.months[i])} 미납 ${won(due)}. 눌러서 장부에 넣기`"
+                      @click="paying = { member_id: r.member_id, name: r.name, month: data.dues_grid.months[i], amount: due }">
+                      {{ due < data.dues_grid.monthly_dues ? '일부' : '미납' }}
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
       </section>
 
       <div class="flex flex-wrap gap-x-10 gap-y-7">
@@ -152,4 +225,9 @@ const select = 'min-h-11 min-w-[120px] rounded-[10px] border border-field bg-sur
       </section>
     </template>
   </div>
+  <BottomSheet v-if="paying" title="회비를 장부에 넣을까요?" action="장부에 넣기" tone="accent" :busy="payBusy"
+    @close="paying = null" @confirm="pay">
+    {{ paying.name }} {{ month(paying.month) }} 회비 {{ won(paying.amount) }}을 오늘 날짜의 회비 거래로 넣어요.
+    모임통장에 실제로 들어온 돈인지 먼저 확인해 주세요. 잘못 넣었으면 관리자 화면의 장부 거래에서 지울 수 있어요.
+  </BottomSheet>
 </template>

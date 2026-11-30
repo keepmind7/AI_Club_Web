@@ -1,12 +1,23 @@
 {% extends "admin/index.html" %}
-{# Django 기본 첫 화면에서 '최근 활동' 칸만 바로 가기로 바꾼다. #}
-{% block sidebar %}
-<div id="content-related">
-  <div class="module">
-    <h2>바로 가기</h2>
-    {% if pending_signups %}<p><a href="{% url 'admin:club_member_changelist' %}?status__exact=pending">가입 승인 대기 {{ pending_signups }}명</a></p>{% endif %}
-    <p><a href="/dashboard">운영 대시보드</a></p>
-    <p><a href="/">회원 앱</a></p>
+{# 첫 화면: Django 기본 모델 목록 대신 '자주 하는 일' 바로 가기를 먼저 보이고, 전체 메뉴는 그 아래에. 할 일이 있으면 빨갛게. #}
+{% block content %}
+<div id="content-main">
+  <div class="todo-grid">
+    {% if pending_signups %}
+    <a class="todo urgent" href="{% url 'admin:club_member_changelist' %}?status__exact=pending"><b>가입 승인 대기 {{ pending_signups }}명</b><span>아는 사람인지 확인하고 승인해요</span></a>
+    {% endif %}
+    {% if unchecked_events %}
+    <a class="todo urgent" href="{% url 'admin:club_event_changelist' %}"><b>출석 체크 남은 모임 {{ unchecked_events }}개</b><span>지난 모임의 출석·결석을 골라요</span></a>
+    {% endif %}
+    <a class="todo" href="{% url 'admin:club_transaction_add' %}"><b>장부 입력</b><span>오늘 모임통장 거래를 한 건씩</span></a>
+    <a class="todo" href="/dashboard#dues-grid"><b>회비 납부 현황</b><span>회원별·월별 표, 미납 칸을 눌러 입력</span></a>
+    <a class="todo" href="{% url 'admin:club_event_add' %}"><b>모임 등록</b><span>일시, 장소, 정원</span></a>
+    <a class="todo" href="{% url 'admin:club_event_changelist' %}"><b>출석 체크</b><span>모임을 열고 출석·결석을 눌러요</span></a>
+    <a class="todo" href="{% url 'admin:club_announcement_add' %}"><b>공지 쓰기</b><span>회원 앱 소식 탭에 보여요</span></a>
+    <a class="todo" href="/dashboard"><b>운영 대시보드</b><span>잔액, 미납, 월별 정산, 출석률</span></a>
   </div>
+  <h2 class="menu-title">전체 메뉴</h2>
+  {% include "admin/app_list.html" with app_list=app_list show_changelinks=False %}
 </div>
 {% endblock %}
+{% block sidebar %}{% endblock %}

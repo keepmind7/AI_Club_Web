@@ -3,7 +3,8 @@ import { onBeforeUnmount, onMounted, ref, useId } from 'vue'
 
 // 확인용 하단 시트. 네이티브 <dialog>의 showModal()이 포커스 가두기, Esc 닫기, 닫은 뒤 포커스 복귀를 맡는다.
 // 열고 닫기는 부모가 v-if로 한다.
-defineProps<{ title: string; action: string; busy?: boolean }>()
+// tone: 실행 버튼 색. 기본은 지우기 같은 되돌리기 어려운 일의 빨강, 'accent'는 넣기처럼 평범한 일.
+defineProps<{ title: string; action: string; busy?: boolean; tone?: 'warn' | 'accent' }>()
 const emit = defineEmits<{ confirm: []; close: [] }>()
 const dlg = ref<HTMLDialogElement>()
 const titleId = useId()
@@ -22,7 +23,7 @@ onBeforeUnmount(() => dlg.value?.close())
         <button type="button" autofocus class="min-h-[50px] rounded-xl border border-field bg-surface text-[15px] font-medium" @click="emit('close')">
           그대로 두기
         </button>
-        <button type="button" :disabled="busy" class="min-h-[50px] rounded-xl bg-warn text-[15px] font-bold text-white disabled:opacity-45" @click="emit('confirm')">
+        <button type="button" :disabled="busy" class="min-h-[50px] rounded-xl text-[15px] font-bold text-white disabled:opacity-45" :class="tone === 'accent' ? 'bg-accent' : 'bg-warn'" @click="emit('confirm')">
           {{ busy ? '처리 중…' : action }}
         </button>
       </div>

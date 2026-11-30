@@ -104,9 +104,11 @@ class Transaction(models.Model):
     class Category(models.TextChoices):
         DUES = "dues", "회비"
         OTHER_INCOME = "other_income", "기타 수입"
-        EXPENSE = "expense", "지출"
+        VENUE = "venue", "장소 대여"
+        OTHER_EXPENSE = "expense", "기타 지출"  # 값은 예전 '지출' 그대로라 기존 거래는 기타 지출이 된다
 
     INCOME = (Category.DUES, Category.OTHER_INCOME)
+    EXPENSES = (Category.VENUE, Category.OTHER_EXPENSE)
     # 구분별 필수 연결 (API 계약의 장부 거래 구분 표)
     REQUIRED = {Category.DUES: ("member", "dues_month")}
 
@@ -132,6 +134,8 @@ class Transaction(models.Model):
         return f"{self.date} {self.get_category_display()} {self.amount:,}원"
 
     def clean(self):
+        if self.category != self.Category.DUES:
+            self.dues_month = ""  # 회비 대상 월은 회비에만 쓴다 (입력 화면이 미리 채워 둔 이번 달을 지운다)
         attrs = {"member": self.member_id, "dues_month": self.dues_month}
         missing = {f: "이 구분에는 꼭 넣어야 해요." for f in self.REQUIRED.get(self.category, ()) if not attrs[f]}
         if missing:
@@ -175,6 +179,8 @@ class Post(models.Model):
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="posts", verbose_name="작성자")
     title = models.CharField("제목", max_length=100)
     body = models.TextField("본문", max_length=5000)
+    # 회원 앱에는 작성자를 '익명'으로 보인다. 작성자는 그대로 저장해 수정·삭제 권한과 관리자 화면 확인에 쓴다.
+    anonymous = models.BooleanField("익명", default=False)
     created_at = models.DateTimeField("작성일", default=timezone.now, editable=False)
     # auto_now를 쓰지 않는다: 관리자 화면에서 댓글만 지워도 글이 다시 저장되어 '수정됨'이 붙는다.
     # 처음엔 작성일과 같고, 작성자가 API로 고칠 때만 바뀐다.

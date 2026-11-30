@@ -387,12 +387,13 @@ class LedgerTests(TestCase):
         self.tx(C.DUES, 99999, self.kim, dues_month="2020-01", day=s.carry_over_date)  # 이월 기준일 당일: 잔액 제외
         self.tx(C.DUES, 20000, self.kim, dues_month=f"{self.today:%Y-%m}")
         self.tx(C.OTHER_INCOME, 5000)
-        self.tx(C.EXPENSE, 7000, event=e)
+        self.tx(C.OTHER_EXPENSE, 7000, event=e)
+        self.tx(C.VENUE, 30000, event=e)
         d = self.dashboard()
         self.assertEqual(d["carry_over"], 300000)
-        self.assertEqual(d["totals"], {"dues": 20000, "other_income": 5000, "expense": 7000})
-        self.assertEqual(d["balance"], 300000 + 25000 - 7000)
-        self.assertEqual(d["monthly"][0], {"month": f"{self.today:%Y-%m}", "income": 25000, "expense": 7000})
+        self.assertEqual(d["totals"], {"dues": 20000, "other_income": 5000, "venue": 30000, "expense": 7000})
+        self.assertEqual(d["balance"], 300000 + 25000 - 37000)
+        self.assertEqual(d["monthly"][0], {"month": f"{self.today:%Y-%m}", "income": 25000, "expense": 37000})
         self.assertEqual(len(d["monthly"]), 2)  # 이월 기준일 달도 월별 목록에는 남는다
         self.assertNotIn("unpaid_event_fees", d)
         self.assertNotIn("refunds_needed", d)
@@ -450,9 +451,41 @@ class LedgerTests(TestCase):
         with self.assertNumQueries(len(before)):  # 회원이 늘어도 질의 수는 그대로
             c.get("/api/dashboard")
 
+    def test_dues_grid_and_record(self):
+        prev, this = f"{self.prev:%Y-%m}", f"{self.today:%Y-%m}"
+        self.tx(C.DUES, 5000, self.kim, dues_month=this)
+        grid = self.dashboard()["dues_grid"]
+        self.assertEqual((grid["monthly_dues"], len(grid["months"]), grid["months"][-2:]), (20000, 12, [prev, this]))
+        row = next(r for r in grid["rows"] if r["name"] == "김철수")
+        self.assertEqual(row["due"], [None] * 10 + [20000, 15000])  # 가입 전 달은 None, 일부 납부는 남은 금액
+        c = client_for(self.staff)
+        res = c.post("/api/dues", {"member_id": self.kim.id, "month": this}, format="json")
+        self.assertEqual((res.status_code, res.json()), (201, {"amount": 15000}))  # 남은 금액만
+        tx = Transaction.objects.latest("id")
+        self.assertEqual((tx.category, tx.member, tx.dues_month, tx.date, tx.created_by),
+                         (C.DUES, self.kim, this, self.today, self.staff.user))
+        self.assertEqual(c.post("/api/dues", {"member_id": self.kim.id, "month": this}, format="json").json(),
+                         {"detail": "이미 낸 달이에요."})
+        row = next(r for r in self.dashboard()["dues_grid"]["rows"] if r["name"] == "김철수")
+        self.assertEqual(row["due"][-1], 0)
+        self.assertEqual(self.dashboard()["balance"], 20000)
+        before = Transaction.objects.count()
+        dormant = make_member("sleep", status=Member.Status.DORMANT, joined_on=self.prev)
+        for body, status in [({"member_id": self.kim.id, "month": f"{prev_month(self.prev):%Y-%m}"}, 400),  # 가입 전
+                             ({"member_id": self.kim.id, "month": "2026-13"}, 400),
+                             ({"member_id": dormant.id, "month": prev}, 404),
+                             ({"member_id": str(self.kim.id), "month": prev}, 404)]:
+            self.assertEqual(c.post("/api/dues", body, format="json").status_code, status, body)
+        self.assertEqual(client_for(self.kim).post("/api/dues", {"member_id": self.kim.id, "month": prev},
+                                                   format="json").status_code, 403)  # 운영진만
+        self.assertEqual(Transaction.objects.count(), before)
+
     def test_zero_monthly_dues_means_no_dues(self):
         ClubSetting.objects.filter(pk=1).update(monthly_dues=0)
         self.assertEqual(self.dashboard()["unpaid_dues"], [])
+        self.assertIsNone(self.dashboard()["dues_grid"])
+        self.assertEqual(client_for(self.staff).post("/api/dues", {"member_id": self.kim.id, "month": f"{self.prev:%Y-%m}"},
+                                                     format="json").status_code, 400)
         pay = client_for(self.kim).get("/api/me/payments").json()
         self.assertEqual((pay["monthly_dues"], pay["dues"]), (0, []))
 
@@ -519,8 +552,8 @@ class LedgerTests(TestCase):
             with self.assertRaises(ValidationError) as ctx:
                 t.full_clean()
             self.assertIn(field, ctx.exception.message_dict)
-        Transaction(category=C.EXPENSE, amount=1000).full_clean()  # 연결 없이도 유효
-        Transaction(category=C.EXPENSE, amount=1000, event=e).full_clean()
+        Transaction(category=C.OTHER_EXPENSE, amount=1000).full_clean()  # 연결 없이도 유효
+        Transaction(category=C.OTHER_EXPENSE, amount=1000, event=e).full_clean()
 
     def test_announcements(self):
         Announcement.objects.create(title="첫 공지", body="본문")
@@ -632,6 +665,25 @@ class AdminPagesTests(TestCase):
         self.assertEqual(bad.status_code, 200)  # 회원·월 누락은 폼 오류로 되돌아온다
         self.assertEqual(Transaction.objects.count(), 1)
 
+    def test_admin_helpers_for_daily_work(self):
+        """첫 화면·모임 목록의 출석 체크 남은 수, 장부 입력 기본값, 회비가 아니면 대상 월을 비운다."""
+        c = client_for(User.objects.create_superuser("boss", password=PW))
+        past = make_event(days=-1, title="지난 모임")
+        Registration.objects.create(event=past, member=make_member("kim"))
+        Registration.objects.create(event=make_event(), member=make_member("lee"))  # 시작 전 모임은 세지 않는다
+        self.assertContains(c.get("/club-admin/"), "출석 체크 남은 모임 1개")
+        self.assertContains(c.get("/club-admin/club/event/"), "1명 남음")
+        Registration.objects.filter(event=past).update(attendance=Registration.Attendance.PRESENT)
+        self.assertNotContains(c.get("/club-admin/"), "출석 체크 남은 모임")
+        add = c.get("/club-admin/club/transaction/add/")
+        self.assertNotContains(add, "입력자")
+        self.assertContains(add, f'value="{timezone.localdate():%Y-%m}"')  # 회비 대상 월은 이번 달로 채워 둔다
+        self.assertFalse(ClubSetting.objects.exists())  # 화면을 열기만 해서는 운영 설정이 생기지 않는다
+        res = c.post("/club-admin/club/transaction/add/", {"date": "2026-11-03", "category": "venue", "amount": 60000,
+                                                           "event": past.id, "dues_month": "2026-11", "memo": ""})
+        self.assertEqual(res.status_code, 302)
+        self.assertEqual((Transaction.objects.get().category, Transaction.objects.get().dues_month), ("venue", ""))
+
     def test_operator_checkbox_sets_superuser(self):
         user = make_member("kim").user
         user_admin = ClubUserAdmin(User, site)
@@ -651,7 +703,7 @@ class AdminPagesTests(TestCase):
         """운영진용 화면: 한 묶음 메뉴, 쉬운 문구, 금액 표시, 비밀번호 해시·SSO 선택 숨김."""
         boss = User.objects.create_superuser("boss", password=PW)
         kim = make_member("kim", name="김철수")
-        Transaction.objects.create(category=C.EXPENSE, amount=55000, memo="간식과 음료", created_by=boss)
+        Transaction.objects.create(category=C.OTHER_EXPENSE, amount=55000, memo="간식과 음료", created_by=boss)
         c = client_for(boss)
         index = c.get("/club-admin/")
         self.assertContains(index, "Mythos 관리")
@@ -935,6 +987,26 @@ class BoardTests(TestCase):
                "comments-INITIAL_FORMS": 0, "comments-MIN_NUM_FORMS": 0, "comments-MAX_NUM_FORMS": 1000})
         self.assertEqual(Post.objects.get(title="운영진 글").author.username, "root")
 
+    def test_anonymous_post(self):
+        c = client_for(self.hong)
+        res = c.post("/api/posts", {"title": "고민", "body": "본문", "anonymous": True}, format="json")
+        self.assertEqual((res.status_code, res.json()["author"], res.json()["can_edit"]), (201, "익명", True))
+        pk = res.json()["id"]
+        c.post(f"/api/posts/{pk}/comments", {"body": "글쓴이 댓글"}, format="json")
+        client_for(self.kim).post(f"/api/posts/{pk}/comments", {"body": "댓글"}, format="json")
+        for who in (self.kim, self.boss):  # 운영진도 앱에서는 익명으로 본다
+            detail = client_for(who).get(f"/api/posts/{pk}").json()
+            self.assertEqual(detail["author"], "익명")
+            self.assertEqual([x["author"] for x in detail["comments"]], ["익명(글쓴이)", "김철수"])
+            self.assertEqual(client_for(who).get("/api/posts").json()[0]["author"], "익명")
+        c.post(f"/api/posts/{pk}/edit", {"title": "고침", "body": "본문"}, format="json")
+        self.assertTrue(Post.objects.get(pk=pk).anonymous)  # 수정해도 익명 그대로
+        for flag in ("true", 1, None):  # JSON true만 익명
+            res = c.post("/api/posts", {"title": "실명", "body": "본문", "anonymous": flag}, format="json")
+            self.assertEqual(res.json()["author"], "홍길동", flag)
+        admin = client_for(User.objects.create_superuser("root", password=PW))
+        self.assertContains(admin.get("/club-admin/club/post/"), "홍길동 (익명)")  # 관리자 화면은 실제 작성자
+
     def test_anonymous_and_dormant_rejected(self):
         dormant = make_member("lee", status=Member.Status.DORMANT)
         self.assertIn(APIClient().get("/api/posts").status_code, (401, 403))
@@ -1097,8 +1169,8 @@ class SignupTests(TestCase):
         self.assertNotContains(self.admin.get("/club-admin/"), "가입 승인 대기")
         self.signup()
         self.signup(username="other")
-        self.assertContains(self.admin.get("/club-admin/"),
-                            '<a href="/club-admin/club/member/?status__exact=pending">가입 승인 대기 2명</a>', html=True)
+        self.assertContains(self.admin.get("/club-admin/"), '<a class="todo urgent" href="/club-admin/club/member/?status__exact=pending">'
+                            '<b>가입 승인 대기 2명</b><span>아는 사람인지 확인하고 승인해요</span></a>', html=True)
         page = self.admin.get("/club-admin/club/member/?status__exact=pending")
         self.assertContains(page, '<option value="approve_signups">가입 승인</option>', html=True)
         self.assertContains(page, "승인 대기")

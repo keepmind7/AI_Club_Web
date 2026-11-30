@@ -1,0 +1,25 @@
+{% extends "admin/change_form.html" %}
+{% block admin_change_form_document_ready %}{{ block.super }}
+<script>
+/* 장부 입력: 고른 구분에 필요한 칸만 보인다 (값이 이미 들어 있는 칸은 그대로 보인다).
+   회비를 고르고 금액이 비어 있으면 월 회비({{ monthly_dues }}원)를 채운다. 회비 대상 월은 회비가 아니면 서버가 비운다. */
+(() => {
+  const NEEDS = { member: ['dues'], dues_month: ['dues'], event: ['venue', 'expense'] };
+  const monthlyDues = {{ monthly_dues|default:0 }};
+  const radios = document.querySelectorAll('input[name=category]');
+  const row = (name) => document.querySelector(`.form-row.field-${name}`);
+  const hasValue = (name) => !!document.querySelector(`[name=${name}]`)?.value && name !== 'dues_month';
+  function sync() {
+    const category = document.querySelector('input[name=category]:checked')?.value;
+    for (const [name, cats] of Object.entries(NEEDS)) {
+      const r = row(name);
+      if (r) r.hidden = !(cats.includes(category) || hasValue(name));
+    }
+    const amount = document.querySelector('[name=amount]');
+    if (category === 'dues' && amount && !amount.value && monthlyDues) amount.value = monthlyDues;
+  }
+  radios.forEach((r) => r.addEventListener('change', sync));
+  sync();
+})();
+</script>
+{% endblock %}

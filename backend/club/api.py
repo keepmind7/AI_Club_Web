@@ -17,7 +17,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from . import ledger
-from .models import Announcement, ClubSetting, Comment, Event, Member, Post, Registration, SharedAccount
+from .models import Announcement, ClubSetting, Comment, Event, Member, Post, Registration, SharedAccount, Transaction
 from .permissions import ActiveMember, StaffOnly
 
 Reg = Registration.Status
@@ -360,14 +360,21 @@ def can_delete(obj, user):
     return obj.author_id == user.id or user.is_staff
 
 
+def comment_author(comment, post):
+    """익명 글의 작성자가 단 댓글은 이름 대신 '익명(글쓴이)'. 이름이 보이면 익명 글의 작성자가 드러난다."""
+    if post.anonymous and comment.author_id == post.author_id:
+        return "익명(글쓴이)"
+    return Member.name_of(comment.author)
+
+
 def post_data(post, user, detail=False):
     """PostSummary 또는 PostDetail. post는 posts_qs()에서 가져온다."""
-    data = {"id": post.id, "title": post.title, "author": Member.name_of(post.author),
+    data = {"id": post.id, "title": post.title, "author": "익명" if post.anonymous else Member.name_of(post.author),
             "created_at": iso(post.created_at), "comment_count": post.comment_count, "excerpt": excerpt(post.body)}
     if detail:
         data.update(body=post.body, updated_at=iso(post.updated_at),
                     can_edit=post.author_id == user.id, can_delete=can_delete(post, user), comments=[
-                        {"id": c.id, "author": Member.name_of(c.author), "body": c.body,
+                        {"id": c.id, "author": comment_author(c, post), "body": c.body,
                          "created_at": iso(c.created_at), "can_delete": can_delete(c, user)}
                         for c in post.comments.select_related("author__member")])
     return data
@@ -393,7 +400,9 @@ def posts(request):
     title, body, message = post_input(request)
     if message:
         return error(message)
-    post = Post.objects.create(author=request.user, title=title, body=body)
+    # 익명 여부는 쓸 때만 정한다 (수정 API는 바꾸지 않는다). JSON true일 때만 익명.
+    anonymous = isinstance(request.data, dict) and request.data.get("anonymous") is True
+    post = Post.objects.create(author=request.user, title=title, body=body, anonymous=anonymous)
     return Response(post_data(find_post(post.pk), request.user, detail=True), status=201)
 
 
@@ -480,4 +489,40 @@ def dashboard(request):
         data["attendance"].append({"member_id": m.id, "name": m.name, "total": total, "present": present,
                                    "rate": ledger.rate(present, total)})
     data["pending_signups"] = Member.objects.filter(status=Member.Status.PENDING).count()
+    # 회비 납부 표: 최근 12달 × 활동 회원. 칸은 그 달에 남은 회비(0이면 납부), 가입 전 달은 None.
+    # 위 미납 목록과 같은 paid로 계산해 질의를 늘리지 않는다. 월 회비가 0원이면 표가 없다.
+    months = ledger.recent_months(12)
+    data["dues_grid"] = {"monthly_dues": monthly_dues, "months": months, "rows": [
+        {"member_id": m.id, "name": m.name, "due": [
+            None if month < f"{m.joined_on:%Y-%m}" else max(monthly_dues - paid.get((m.id, month), 0), 0)
+            for month in months]}
+        for m in active]} if monthly_dues else None
     return Response(data)
+
+
+DUES_MEMO = "대시보드 회비 표에서 입력"
+
+
+@api_view(["POST"])
+@permission_classes([ActiveMember, StaffOnly])
+def dues_record(request):
+    """회비 표의 미납 칸을 눌러 그 달 남은 회비를 장부에 회비 거래로 넣는다. 거래일은 오늘."""
+    member_id = request.data.get("member_id") if isinstance(request.data, dict) else None
+    month = text(request, "month")
+    member = (Member.objects.filter(pk=member_id, status=Member.Status.ACTIVE).first()
+              if type(member_id) is int else None)
+    if member is None:
+        return error("활동 중인 회원을 찾을 수 없어요.", 404)
+    monthly_dues = ClubSetting.get().monthly_dues
+    if not monthly_dues:
+        return error("운영 설정에서 월 회비를 먼저 넣어 주세요.")
+    if month not in ledger.month_range(member.joined_on):
+        return error("가입한 달부터 이번 달까지만 넣을 수 있어요.")
+    # IMMEDIATE 트랜잭션: 두 번 눌러도(운영진 둘이 동시에 눌러도) 회비는 한 번만 들어간다.
+    with transaction.atomic():
+        due = monthly_dues - ledger.dues_paid(member=member, dues_month=month).get((member.id, month), 0)
+        if due <= 0:
+            return error("이미 낸 달이에요.")
+        Transaction.objects.create(category=Transaction.Category.DUES, amount=due, member=member, dues_month=month,
+                                   memo=DUES_MEMO, created_by=request.user)
+    return Response({"amount": due}, status=201)

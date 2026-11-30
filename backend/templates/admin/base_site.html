@@ -56,6 +56,9 @@ thead th, .object-tools a:link, .object-tools a:visited, #changelist-filter h2 {
 .related-widget-wrapper-link { display: none; } /* 선택칸 옆 연필·더하기·X·눈 아이콘 */
 .inline-group .tabular td.original p { display: none; } /* 참석 신청 줄마다 붙는 작은 제목 */
 .inline-group .tabular tr.has_original td { padding-top: 8px; }
+/* 참석 신청의 회원 칸: 검색 선택칸 기본 폭(260px)이 표 절반을 차지해 출석 칸이 밀려난다. 이름 길이에 맞춘다. */
+.inline-group .tabular td.field-member .select2-container { width: 9em !important; }
+.inline-group .tabular td.field-applied p { white-space: nowrap; }
 #member-group .inline-related h3 { display: none; } /* "회원: #1" */
 .field-password_reset a.button { display: inline-block; margin-bottom: 6px; padding: 8px 14px; }
 #changelist .actions .button { padding: 6px 12px; }
@@ -86,6 +89,35 @@ thead th, .object-tools a:link, .object-tools a:visited, #changelist-filter h2 {
 /* 모임 일시: 날짜 · 시 · 분을 어떤 폭에서도 한 줄에 (admin.DateHourMinuteWidget) */
 .hm-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; }
 .hm-row > * { min-width: 0; margin: 0; }
+/* 첫 화면 '자주 하는 일' 바로 가기 (templates/admin/index.html) */
+.todo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-bottom: 32px; max-width: 960px; }
+.todo-grid a.todo { display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; border: 1px solid #D5D8DE; border-radius: 12px; background: #fff; color: #16181D; }
+.todo-grid a.todo b { font-size: 1rem; color: #0047AB; }
+.todo-grid a.todo span { font-size: 0.8125rem; color: #5B6270; }
+.todo-grid a.todo:hover { border-color: #0047AB; background: #E6EDF8; text-decoration: none; }
+.todo-grid a.todo.urgent { border-color: #B42318; background: #FDECEA; }
+.todo-grid a.todo.urgent b { color: #B42318; }
+h2.menu-title { font-size: 1rem; font-weight: 600; margin: 0 0 10px; }
+.dashboard #content-main { float: none; width: auto; max-width: 960px; }
+/* 고르기 버튼(출석, 장부 구분): 동그라미 대신 누르기 쉬운 버튼 모양. 고른 것은 파랗게 */
+.radiolist.inline { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; }
+.radiolist.inline > div { margin: 0 !important; }
+.radiolist.inline label { display: inline-flex !important; align-items: center; min-height: 34px; padding: 0 12px; border: 1px solid #D5D8DE;
+  border-radius: 8px; background: #fff; color: #3A3F4A; font-size: 0.875rem; cursor: pointer; white-space: nowrap; width: auto !important; min-width: 0 !important; float: none !important; }
+.radiolist.inline input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.radiolist.inline label:has(input:checked) { border-color: #0047AB; background: #0047AB; color: #fff; font-weight: 600; }
+.radiolist.inline label:has(input:focus-visible) { outline: 2px solid #0047AB; outline-offset: 2px; }
+.radiolist.inline label:has(input[value=present]:checked) { border-color: #2E6B45; background: #2E6B45; }
+.radiolist.inline label:has(input[value=absent]:checked) { border-color: #B42318; background: #B42318; }
+/* 휴대폰: 출석 버튼을 한 줄로, 신청 시각 칸은 숨겨 표가 화면 폭에 들어오게 */
+@media (max-width: 767px) {
+  .inline-group .tabular .radiolist.inline { flex-wrap: nowrap; gap: 4px; }
+  .inline-group .tabular .radiolist.inline label { padding: 0 8px; }
+  .inline-group .tabular td.field-member .select2-container { width: 6.5em !important; }
+  .inline-group .tabular .column-applied, .inline-group .tabular td.field-applied { display: none; }
+}
+#registrations-group h2 { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#registrations-group .button.all-present { padding: 6px 12px; font-size: 0.8125rem; background: #2E6B45; }
 #nav-filter { display: none; } /* 메뉴가 몇 개 안 돼 찾기 칸이 필요 없다 */
 /* 삭제 확인: 팝업(#confirm-dialog)과, 주소로 바로 열었을 때의 확인 화면 모두 같은 색 */
 #confirm-dialog input[type=submit], .delete-confirmation form input[type=submit] { background: #2E6B45; color: #fff; }

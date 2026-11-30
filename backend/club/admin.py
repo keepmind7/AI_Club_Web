@@ -39,10 +39,19 @@ def get_app_list(request, app_label=None):
 admin.site.get_app_list = get_app_list
 
 
+def unchecked_attendance():
+    """확정 신청 중 출석을 아직 체크하지 않은 신청 수 (이미 시작한 모임만). 모임 목록 '출석 체크' 칸과 첫 화면이 같이 쓴다."""
+    return Count("registrations", filter=Q(registrations__status=Registration.Status.CONFIRMED,
+                                           registrations__attendance=Registration.Attendance.UNKNOWN))
+
+
 def index(request, extra_context=None):
-    """첫 화면 바로 가기에 승인 대기 회원 수를 보여 준다 (templates/admin/index.html)."""
+    """첫 화면 '자주 하는 일'에 승인 대기 회원 수와 출석 체크가 남은 모임 수를 보여 준다 (templates/admin/index.html)."""
     pending = Member.objects.filter(status=Member.Status.PENDING).count()
-    return admin.AdminSite.index(admin.site, request, {"pending_signups": pending, **(extra_context or {})})
+    unchecked = (Event.objects.filter(starts_at__lte=timezone.now()).annotate(unchecked=unchecked_attendance())
+                 .filter(unchecked__gt=0).count())
+    context = {"pending_signups": pending, "unchecked_events": unchecked, **(extra_context or {})}
+    return admin.AdminSite.index(admin.site, request, context)
 
 
 admin.site.index = index
@@ -309,22 +318,37 @@ class EventForm(help_texts(capacity="넘게 신청해도 받아요. 목록에 �
 class RegistrationInline(admin.TabularInline):
     model = Registration
     extra = 0
-    fields = ["member", "status", "attendance", "applied_at"]
-    readonly_fields = ["applied_at"]
+    fields = ["member", "status", "attendance", "applied"]
+    readonly_fields = ["applied"]
     autocomplete_fields = ["member"]
+    radio_fields = {"attendance": admin.HORIZONTAL}  # 드롭다운을 열지 않고 한 번에 누른다
+
+    @admin.display(description="신청 시각")
+    def applied(self, obj):
+        """'11/30 21:22'. 긴 날짜가 휴대폰에서 줄을 여러 줄로 늘리지 않게 짧게."""
+        return f"{timezone.localtime(obj.applied_at):%m/%d %H:%M}" if obj.pk else "-"
 
 
 @admin.register(Event)
 class EventAdmin(admin.ModelAdmin):
     form = EventForm
-    list_display = ["title", "starts_at", "place", "capacity_text"]
+    list_display = ["title", "starts_at", "place", "capacity_text", "attendance_check"]
     search_fields = ["title"]
     date_hierarchy = "starts_at"
     inlines = [RegistrationInline]
 
     def get_queryset(self, request):
         return super().get_queryset(request).annotate(
-            applied=Count("registrations", filter=Q(registrations__status=Registration.Status.CONFIRMED)))
+            applied=Count("registrations", filter=Q(registrations__status=Registration.Status.CONFIRMED)),
+            unchecked=unchecked_attendance())
+
+    @admin.display(description="출석 체크")
+    def attendance_check(self, obj):
+        if obj.starts_at > timezone.now():
+            return "모임 전"
+        if obj.unchecked:
+            return format_html('<span style="color: var(--error-fg); font-weight: 600">{}명 남음</span>', obj.unchecked)
+        return "완료"
 
     @admin.display(description="신청 / 정원", ordering="applied")
     def capacity_text(self, obj):
@@ -340,7 +364,7 @@ class EventAdmin(admin.ModelAdmin):
 @admin.register(Transaction)
 class TransactionAdmin(admin.ModelAdmin):
     form = help_texts(
-        category="회비는 회원과 회비 대상 월을 꼭 넣어요. 지출은 어느 모임에 쓴 돈인지 골라 둘 수 있어요.",
+        category="회비는 회원과 회비 대상 월을 꼭 넣어요. 장소 대여와 기타 지출은 어느 모임에 쓴 돈인지 골라 둘 수 있어요.",
         amount="원 단위 숫자만 써요. 들어온 돈인지 나간 돈인지는 구분으로 정해져요.",
         dues_month="회비일 때만 써요. 예: 2026-11. 여러 달을 한 번에 냈으면 달마다 한 줄씩 넣어요.",
     )
@@ -352,6 +376,29 @@ class TransactionAdmin(admin.ModelAdmin):
     search_fields = ["memo", "member__name"]
     autocomplete_fields = ["member", "event"]
     readonly_fields = ["created_by"]
+    radio_fields = {"category": admin.HORIZONTAL}
+    # 구분에 맞는 칸만 보이고, 회비를 고르면 금액에 월 회비를 채운다 (templates/admin/club/transaction/change_form.html)
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        # 브라우저 달력으로 고른다 (Django 기본은 글자 칸 + '오늘' 링크)
+        if db_field.name == "date":
+            kwargs["widget"] = forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
+        elif db_field.name == "dues_month":  # 'YYYY-MM' 그대로 주고받는다. 지원하지 않는 브라우저는 글자 칸
+            kwargs["widget"] = forms.TextInput(attrs={"type": "month", "placeholder": "2026-11"})
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
+
+    def get_changeform_initial_data(self, request):
+        return {"dues_month": f"{timezone.localdate():%Y-%m}", **super().get_changeform_initial_data(request)}
+
+    def get_fields(self, request, obj=None):
+        fields = super().get_fields(request, obj)
+        return fields if obj else [f for f in fields if f != "created_by"]  # 새로 넣을 때 '입력자: -'는 보이지 않게
+
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        # ClubSetting.get()은 행이 없으면 만들어서, 화면을 열기만 해도 운영 설정 추가가 막힌다. 읽기만 한다.
+        dues = ClubSetting.objects.filter(pk=1).values_list("monthly_dues", flat=True).first() or 0
+        context = {"monthly_dues": dues, **(extra_context or {})}
+        return super().changeform_view(request, object_id, form_url, context)
 
     def save_model(self, request, obj, form, change):
         if not obj.created_by_id:
@@ -387,7 +434,7 @@ class PostAdmin(admin.ModelAdmin):
     list_display = ["title", "author_name", "created_at", "comment_count"]
     list_select_related = ["author__member"]
     search_fields = ["title", "body"]
-    readonly_fields = ["author"]
+    readonly_fields = ["author", "anonymous"]  # 익명 여부는 작성자가 쓸 때 정한다
     inlines = [CommentInline]
 
     def save_model(self, request, obj, form, change):
@@ -397,7 +444,9 @@ class PostAdmin(admin.ModelAdmin):
 
     @admin.display(description="작성자", ordering="author__member__name")
     def author_name(self, obj):
-        return Member.name_of(obj.author)
+        # 운영진은 부적절한 글을 다뤄야 해서 익명 글도 실제 작성자를 본다.
+        name = Member.name_of(obj.author)
+        return f"{name} (익명)" if obj.anonymous else name
 
     def get_queryset(self, request):
         return super().get_queryset(request).annotate(comment_count=Count("comments"))

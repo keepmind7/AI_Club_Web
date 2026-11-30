@@ -23,6 +23,13 @@ def month_range(start):
     return months
 
 
+def recent_months(n):
+    """이번 달까지 최근 n달 'YYYY-MM' 오름차순."""
+    today = timezone.localdate()
+    last = today.year * 12 + today.month - 1  # 0부터 센 달 번호
+    return [f"{k // 12:04d}-{k % 12 + 1:02d}" for k in range(last - n + 1, last + 1)]
+
+
 def dues_paid(**filters):
     """{(회원 id, 'YYYY-MM'): 그 달 회비 합계}. filters로 회원을 좁힌다. 대시보드는 회원 전체를 질의 한 번에."""
     rows = (Transaction.objects.filter(category=Category.DUES, **filters).order_by()
@@ -80,7 +87,7 @@ def summary():
     monthly = defaultdict(lambda: {"income": 0, "expense": 0})
     for month, category, total in txs.annotate(month=TruncMonth("date")).values_list("month", "category").annotate(total=Sum("amount")):
         monthly[f"{month:%Y-%m}"]["income" if category in Transaction.INCOME else "expense"] += total
-    balance = setting.carry_over + sum(totals[c] for c in Transaction.INCOME) - totals[Category.EXPENSE]
+    balance = setting.carry_over + sum(totals[c] for c in Transaction.INCOME) - sum(totals[c] for c in Transaction.EXPENSES)
     return {
         "balance": balance,
         "carry_over": setting.carry_over,

@@ -95,7 +95,7 @@ export const withParticle = (word: string) => {
 }
 
 export const attendanceMark: Record<AttendanceMark, string> = { unknown: '미확인', present: '출석', absent: '결석' }
-export const category: Record<Category, string> = { dues: '회비', other_income: '기타 수입', expense: '지출' }
+export const category: Record<Category, string> = { dues: '회비', other_income: '기타 수입', venue: '장소 대여', expense: '기타 지출' }
 
 /** 비밀번호 규칙 안내 (가입·비밀번호 변경 공통) */
 export const passwordHint = '8자 이상, 영문·숫자·특수문자를 모두 넣어 주세요. 특수문자로 시작할 수 없어요.'

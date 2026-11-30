@@ -1,0 +1,23 @@
+{% extends "admin/change_form.html" %}
+{% block admin_change_form_document_ready %}{{ block.super }}
+<script>
+/* 참석 신청 표 위에 [모두 출석] 버튼: 확정 신청자의 출석을 한 번에 '출석'으로 바꾼다. 결석한 사람만 따로 누르면 된다.
+   저장해야 반영된다. */
+(() => {
+  const group = document.getElementById('registrations-group');
+  if (!group || !group.querySelector('input[type=radio][value=present]')) return;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'button all-present';
+  btn.textContent = '확정 신청자 모두 출석';
+  btn.addEventListener('click', () => {
+    group.querySelectorAll('tr.form-row').forEach((tr) => {
+      if (tr.querySelector('select[name$="-status"]')?.value !== 'confirmed') return;
+      const present = tr.querySelector('input[type=radio][value=present]');
+      if (present) present.checked = true;
+    });
+  });
+  group.querySelector('h2').append(btn);
+})();
+</script>
+{% endblock %}
