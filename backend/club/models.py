@@ -165,6 +165,9 @@ class ClubSetting(models.Model):
         "이월 기준일", null=True, blank=True,
         help_text="이 날짜가 끝났을 때의 잔액이 이월 잔액. 다음 날부터의 거래만 잔액에 더한다. 비우면 모든 거래를 더한다.",
     )
+    bank_synced_until = models.DateField("통장 맞춘 날", null=True, blank=True,
+                                         help_text="이 날까지의 통장 거래를 장부에 맞췄다. 통장 내역 올리기가 저장할 때 조회기간 끝 날짜로 채운다.")
+    bank_sync_note = models.CharField("통장 맞춤 메모", max_length=200, blank=True)
 
     class Meta:
         verbose_name = verbose_name_plural = "운영 설정"

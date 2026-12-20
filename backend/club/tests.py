@@ -1325,8 +1325,12 @@ class BankImportTests(TestCase):
         self.assertEqual(Transaction.objects.count(), 0)
         wrong_way = self.form_data(rows, **{f"category_{i}": C.VENUE, f"include_{i}": "on"})  # 입금인데 장소 대여
         self.assertContains(self.admin.post(url, wrong_way), "입금에는 회비나 기타 수입만")
-        ok = self.admin.post(url, self.form_data(rows, **{f"include_{i}": "on", f"category_{i}": C.OTHER_INCOME}))
+        self.assertContains(preview, 'name="statement_until" value="2026-12-20"')  # 조회기간 끝 날짜
+        ok = self.admin.post(url, self.form_data(rows, statement_until="2026-12-20",
+                                                 **{f"include_{i}": "on", f"category_{i}": C.OTHER_INCOME}))
         self.assertEqual(ok.status_code, 302)
+        self.assertEqual(ClubSetting.get().bank_synced_until.isoformat(), "2026-12-20")  # 통장 맞춘 날 자동 기록
+        self.assertContains(self.admin.get(url), "다음에는 거래내역서를 <b>2026-12-21</b>부터")
         self.assertEqual(Transaction.objects.count(), 7)  # 9건 중 금고 이동 2건 제외
         self.assertEqual(Transaction.objects.get(member=self.kim, dues_month="2026-12").bank_ref[:5], "toss:")
         bal = lambda: self.admin.get("/api/dashboard").json()["balance"]

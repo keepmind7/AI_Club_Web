@@ -1,5 +1,5 @@
 import shutil
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from django import forms
 from django.conf import settings
@@ -17,6 +17,7 @@ from django.urls import path
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.utils.html import format_html
 from django.utils.http import urlencode
 
@@ -481,7 +482,10 @@ class TransactionAdmin(admin.ModelAdmin):
         return [path("import/", view, name="club_transaction_import"), *super().get_urls()]
 
     def import_view(self, request):
+        setting = ClubSetting.get()
         context = {**self.admin_site.each_context(request), "opts": self.model._meta, "title": "통장 내역 올리기",
+                   "synced_until": setting.bank_synced_until, "sync_note": setting.bank_sync_note,
+                   "next_from": setting.bank_synced_until and setting.bank_synced_until + timedelta(days=1),
                    "categories": Transaction.Category.choices,
                    "members": Member.objects.order_by("name")}
         if request.method == "POST" and "confirm" in request.POST:
@@ -489,9 +493,16 @@ class TransactionAdmin(admin.ModelAdmin):
             saved, errors = self.save_rows(request, rows)
             if not errors:
                 skipped = len(rows) - saved
-                self.message_user(request, f"{saved}건을 장부에 넣었어요." + (f" {skipped}건은 건너뛰었어요." if skipped else ""))
+                msg = f"{saved}건을 장부에 넣었어요." + (f" {skipped}건은 건너뛰었어요." if skipped else "")
+                until = parse_date(request.POST.get("statement_until", "") or "")
+                setting = ClubSetting.get()
+                if until and (setting.bank_synced_until is None or until > setting.bank_synced_until):
+                    setting.bank_synced_until = until
+                    setting.save(update_fields=["bank_synced_until"])
+                    msg += f" 운영 설정의 '통장 맞춘 날'을 {until:%Y-%m-%d}로 적었어요."
+                self.message_user(request, msg)
                 return redirect("admin:club_transaction_changelist")
-            statement = {k: request.POST.get(f"statement_{k}", "") for k in ("start", "end", "balance")}
+            statement = {k: request.POST.get(f"statement_{k}", "") for k in ("start", "end", "balance", "until")}
             return TemplateResponse(request, "admin/club/transaction/import.html",
                                     {**context, "rows": rows, "errors": errors, "statement": statement})
         if request.method == "POST":
@@ -501,13 +512,15 @@ class TransactionAdmin(admin.ModelAdmin):
             if upload.size > 2 * 1024 * 1024:
                 return TemplateResponse(request, "admin/club/transaction/import.html", {**context, "upload_error": "파일이 너무 커요 (2MB까지). 기간을 나눠서 받아 주세요."})
             try:
-                parsed = bankimport.read_rows(bankimport.decode(upload.read()))
+                text = bankimport.decode(upload.read())
+                parsed = bankimport.read_rows(text)
             except bankimport.ImportError_ as e:
                 return TemplateResponse(request, "admin/club/transaction/import.html", {**context, "upload_error": str(e)})
             first = min(parsed, key=lambda r: r["when"])
             last = max(parsed, key=lambda r: r["when"])
             statement = {"start": f"{first['when']:%Y-%m-%d}", "end": f"{last['when']:%Y-%m-%d}",
-                         "balance": "" if last["balance"] is None else last["balance"]}
+                         "balance": "" if last["balance"] is None else last["balance"],
+                         "until": f"{bankimport.period_end(text) or last['when'].date():%Y-%m-%d}"}
             return TemplateResponse(request, "admin/club/transaction/import.html",
                                     {**context, "rows": bankimport.propose(parsed), "statement": statement})
         return TemplateResponse(request, "admin/club/transaction/import.html", context)
@@ -656,8 +669,10 @@ class ClubSettingAdmin(admin.ModelAdmin):
         monthly_dues="한 명이 한 달에 내는 금액이에요. 원 단위로 써요.",
         carry_over="이 앱으로 장부를 옮기기 전에 남아 있던 돈이에요.",
         carry_over_date="이 날짜가 끝났을 때 잔액이 이월 잔액이에요. 다음 날부터의 거래만 더해요. 비우면 모든 거래를 더해요.",
+        bank_synced_until="이 날까지의 통장 거래를 장부에 맞췄어요. 통장 내역 올리기로 넣으면 거래내역서 조회기간 끝 날짜로 자동으로 바뀌어요.",
+        bank_sync_note="예: 26.12.20 토스 회비 통장과 동기화 및 내역 맞춤. 통장 내역 올리기 화면 위에 보여요.",
     )
-    list_display = ["__str__", "monthly_dues_text", "carry_over_text", "carry_over_date"]
+    list_display = ["__str__", "monthly_dues_text", "carry_over_text", "carry_over_date", "bank_synced_until", "bank_sync_note"]
 
     @admin.display(description="월 회비")
     def monthly_dues_text(self, obj):

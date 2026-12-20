@@ -8,7 +8,7 @@ import csv
 import hashlib
 import io
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from .models import Member, Transaction
 
@@ -39,6 +39,15 @@ def parse_when(text):
             return datetime.strptime(text.strip(), fmt)
         except ValueError:
             pass
+    return None
+
+
+def period_end(text):
+    """위 안내문 '조회기간, 2026.11.26 - 2026.12.20'의 끝 날짜. 없으면 None."""
+    for row in csv.reader(io.StringIO(text)):
+        if any("조회기간" in c for c in row):
+            found = re.findall(r"(\d{4})[.-](\d{1,2})[.-](\d{1,2})", ",".join(row))
+            return date(*map(int, found[-1])) if found else None
     return None
 
 

@@ -35,6 +35,8 @@
 .imp-detail .sub { color: #5B6270; font-size: 0.8125rem; }
 .imp-basis { max-width: 960px; color: #5B6270; font-size: 0.8125rem; margin: 0 0 16px; }
 .imp-error { color: #B42318; font-weight: 600; }
+.imp-sync { max-width: 760px; margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; background: #EEF6F0; color: #16181D; line-height: 1.6; }
+.imp-sync .sub { color: #5B6270; font-size: 0.8125rem; }
 .imp-summary { margin: 8px 0 14px; color: #3A3F4A; }
 .imp-list { display: flex; flex-direction: column; gap: 8px; max-width: 960px; }
 .imp-row { border: 1px solid #D5D8DE; border-radius: 12px; padding: 10px 14px; background: #fff; }
@@ -65,6 +67,10 @@
 
 {% block content %}
 <div id="content-main">
+<p class="imp-sync">{% if synced_until %}마지막으로 맞춘 날: <b>{{ synced_until|date:"Y-m-d" }}</b>까지{% if sync_note %} · {{ sync_note }}{% endif %}<br>
+  <span class="sub">다음에는 거래내역서를 <b>{{ next_from|date:"Y-m-d" }}</b>부터 받으면 돼요. 기간이 겹쳐도 이미 넣은 거래는 다시 들어가지 않아요.</span>
+  {% else %}아직 통장과 맞춘 기록이 없어요.{% if sync_note %} {{ sync_note }}{% endif %}{% endif %}
+  <a class="sub" href="{% url 'admin:club_clubsetting_changelist' %}">운영 설정에서 고치기</a></p>
 {% if not rows %}
   <div class="imp-help">
     <p>토스뱅크 모임통장의 거래내역을 올리면, 건마다 장부 구분을 미리 골라 보여 줘요. 확인하고 고친 뒤 한 번에 넣어요.</p>
@@ -100,7 +106,7 @@
   <form method="post" id="imp-form">{% csrf_token %}
   <input type="hidden" name="confirm" value="1"><input type="hidden" name="count" value="{{ rows|length }}">
   <input type="hidden" name="statement_start" value="{{ statement.start }}"><input type="hidden" name="statement_end" value="{{ statement.end }}">
-  <input type="hidden" name="statement_balance" value="{{ statement.balance }}">
+  <input type="hidden" name="statement_balance" value="{{ statement.balance }}"><input type="hidden" name="statement_until" value="{{ statement.until }}">
   <div class="imp-stats" aria-live="polite">
     <div class="imp-stat"><small>회비 낸 사람</small><strong id="sum-people">0명</strong></div>
     <div class="imp-stat"><small>받은 회비</small><strong class="in" id="sum-dues">0원</strong></div>
