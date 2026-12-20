@@ -8,7 +8,7 @@ import csv
 import hashlib
 import io
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from .models import Member, Transaction
 
@@ -139,5 +139,12 @@ def propose(rows):
         elif p["category"] == C.DUES and p["member_id"] and Transaction.objects.filter(
                 category=C.DUES, member_id=p["member_id"], dues_month=p["dues_month"], bank_ref="").exists():
             p.update(include=False, note="이 회원의 이 달 회비가 손으로 이미 들어가 있어요. 중복이 아니면 체크하세요")
+        elif not income and p["include"]:
+            # 운영진이 먼저 손으로 넣은 같은 금액 지출 (예약일·영수증 날짜로 넣어 통장 날짜와 다를 수 있다)
+            same = Transaction.objects.filter(category__in=Transaction.EXPENSES, amount=p["amount"], bank_ref="",
+                                              date__range=(p["date"] - timedelta(days=14), p["date"] + timedelta(days=14))).first()
+            if same:
+                p.update(include=False, note=f"같은 금액의 지출이 손으로 이미 들어가 있어요 ({same.date:%m월 %d일} '{same.memo or same.get_category_display()}'). "
+                                             "중복이 아니면 체크하세요")
         out.append(p)
     return out

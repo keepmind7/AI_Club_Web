@@ -1338,6 +1338,15 @@ class BankImportTests(TestCase):
         self.assertContains(self.admin.post(url, forced), "이미 장부에 넣은 거래예요")  # 숨은 칸을 바꿔도 두 번 안 들어간다
         self.assertEqual(Transaction.objects.count(), 7)
 
+    def test_manual_expense_flagged(self):
+        """손으로 먼저 넣은 같은 금액 지출(날짜가 며칠 다름)은 중복일 수 있어 체크를 풀어 둔다."""
+        Transaction.objects.create(date=datetime(2026, 12, 3).date(), category=C.OTHER_EXPENSE, amount=125000, memo="스터디룸 대여비")
+        rows = self.b.propose(self.b.read_rows(TOSS_CSV))
+        room = next(r for r in rows if r["amount"] == 125000)
+        self.assertFalse(room["include"])
+        self.assertIn("같은 금액의 지출이 손으로", room["note"])
+        self.assertTrue(next(r for r in rows if r["amount"] == 12000)["include"])  # 금액이 다르면 그대로
+
     def test_manual_dues_flagged(self):
         Transaction.objects.create(category=C.DUES, amount=40000, member=self.kim, dues_month="2026-11")
         p = next(x for x in self.proposals() if x["name"] == "김철수" and x["direction"] == "입금")
