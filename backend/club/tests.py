@@ -13,6 +13,7 @@ from django.contrib.admin import site
 from django.contrib.auth.models import User
 from django.core.cache import cache, caches
 from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.db import IntegrityError, connection
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
@@ -1239,3 +1240,117 @@ class SignupTests(TestCase):
         self.assertEqual(len(page.context["cl"].result_list), 2)
         self.assertContains(page, '<td class="field-email">new@club.kr</td>', count=2, html=True)  # 승인할 때 이메일을 본다
         self.assertEqual(len(self.admin.get("/club-admin/club/member/?q=new@club").context["cl"].result_list), 2)  # 이메일 검색
+
+
+TOSS_CSV = """\ufeff,토스뱅크 거래내역,,,,,,,
+,성명,홍길동 외 1인,,,,,,
+,조회기간,2026.11.26 - 2026.12.20,,,,,,
+,,,,,,,,
+,※ 본 거래내역은 법적효력이 없는 참고용 문서입니다.,,,,,,,
+,거래 일시,적요,거래 유형,거래 기관,계좌번호,거래 금액,거래 후 잔액,메모
+,2026.12.09 10:19:05,김철수,출금,토스뱅크,100000000000,-125000.0,75003.0,12월 1차 스터디룸
+,2026.12.06 17:18:51,김철수 / 12월,입금,카카오뱅크,,40000.0,200003.0,
+,2026.12.05 22:29:49,모르는사람,입금,신한은행,,40000.0,160003.0,
+,2026.12.05 16:22:18,이영희 12월,입금,우리은행,,40000.0,120003.0,
+,2026.12.01 02:34:26,통장 이자,이자입금,,,3.0,80003.0,
+,2026.11.28 18:11:11,가게,출금,카카오뱅크,3333000000000,-12000.0,80000.0,간식
+,2026.11.27 15:53:23,모임 금고,입금,토스뱅크,,160000.0,92000.0,모임 금고 만들었다가 취소
+,2026.11.27 15:43:53,홍길동,출금,토스뱅크,100200000000,-160000.0,-68000.0,모임 금고 만들었다가 취소
+,2026.11.26 21:23:44,김철수,입금,KB국민은행,,40000.0,92000.0,
+"""
+
+
+class BankImportTests(TestCase):
+    def setUp(self):
+        from . import bankimport
+        self.b = bankimport
+        self.kim = make_member("kim", name="김철수", joined_on=datetime(2026, 1, 1).date())
+        self.lee = make_member("lee", name="이영희", joined_on=datetime(2026, 1, 1).date())
+        self.admin = client_for(User.objects.create_superuser("root", password=PW))
+
+    def proposals(self):
+        return self.b.propose(self.b.read_rows(self.b.decode(TOSS_CSV.encode("utf-8"))))
+
+    def test_parse_and_propose(self):
+        p = {(x["name"], x["date"].isoformat()): x for x in self.proposals()}
+        self.assertEqual(len(p), 9)
+        room = p[("김철수", "2026-12-09")]
+        self.assertEqual((room["direction"], room["amount"], room["category"], room["memo"]),
+                         ("출금", 125000, C.VENUE, "12월 1차 스터디룸 (김철수)"))
+        kim_dec = p[("김철수 / 12월", "2026-12-06")]
+        self.assertEqual((kim_dec["category"], kim_dec["member_id"], kim_dec["dues_month"], kim_dec["include"]),
+                         (C.DUES, self.kim.id, "2026-12", True))
+        self.assertEqual((p[("이영희 12월", "2026-12-05")]["member_id"], p[("김철수", "2026-11-26")]["dues_month"]),
+                         (self.lee.id, "2026-11"))  # 월 표기가 없으면 입금한 달
+        stranger = p[("모르는사람", "2026-12-05")]
+        self.assertEqual((stranger["member_id"], stranger["include"]), ("", False))  # 회원을 골라야 한다
+        self.assertEqual((p[("통장 이자", "2026-12-01")]["category"], p[("가게", "2026-11-28")]["category"]),
+                         (C.OTHER_INCOME, C.OTHER_EXPENSE))  # 메모에 대여·룸이 없으면 기타 지출
+        self.assertFalse(p[("모임 금고", "2026-11-27")]["include"])  # 통장 안 이동은 건너뜀
+        self.assertFalse(p[("홍길동", "2026-11-27")]["include"])
+        self.assertEqual(self.b.dues_month({"name": "회원 12월", "when": datetime(2027, 1, 3)}), "2026-12")
+        self.assertEqual(self.b.dues_month({"name": "회원 1월", "when": datetime(2026, 12, 28)}), "2027-01")
+        for bad in (b"no table here", "거래 일시\n".encode()):
+            with self.assertRaises(self.b.ImportError_):
+                self.b.read_rows(self.b.decode(bad))
+        self.assertEqual(len(self.b.read_rows(self.b.decode(TOSS_CSV.replace("\ufeff", "").encode("cp949")))), 9)  # 엑셀이 저장한 CSV
+
+    def form_data(self, rows, **overrides):
+        data = {"confirm": "1", "count": len(rows)}
+        for i, r in enumerate(rows):
+            data.update({f"ref_{i}": r["ref"], f"date_{i}": r["date"].isoformat(), f"time_{i}": r["time"],
+                         f"amount_{i}": r["amount"], f"direction_{i}": r["direction"], f"name_{i}": r["name"],
+                         f"category_{i}": r["category"], f"member_{i}": r["member_id"], f"dues_month_{i}": r["dues_month"],
+                         f"memo_{i}": r["memo"], f"done_{i}": "1" if r["done"] else ""})
+            if r["include"] and not r["done"]:
+                data[f"include_{i}"] = "on"
+        data.update(overrides)
+        return data
+
+    def test_upload_preview_save_and_no_duplicates(self):
+        url = "/club-admin/club/transaction/import/"
+        self.assertContains(self.admin.get("/club-admin/club/transaction/"), url)  # 장부 목록에 [통장 내역 올리기]
+        self.assertContains(self.admin.get(url), 'type="file"')
+        upload = lambda: self.admin.post(url, {"file": SimpleUploadedFile("t.csv", TOSS_CSV.encode())})
+        preview = upload()
+        self.assertContains(preview, "이름이 맞는 회원이 없어요")
+        self.assertContains(preview, "모임 금고로 옮긴 돈이라 건너뛰어요")
+        self.assertContains(preview, "통장 잔액 (2026-12-09)")  # 요약: 가장 늦은 거래의 '거래 후 잔액'
+        self.assertContains(preview, "75,003원")
+        self.assertContains(preview, "2026-11-26 ~ 2026-12-09 거래내역서 기준")
+        rows = self.proposals()
+        i = next(n for n, r in enumerate(rows) if r["name"] == "모르는사람")
+        bad = self.admin.post(url, self.form_data(rows, **{f"include_{i}": "on"}))  # 회원 없이 회비 → 아무것도 안 넣음
+        self.assertContains(bad, "아직 아무것도 넣지 않았어요")
+        self.assertEqual(Transaction.objects.count(), 0)
+        wrong_way = self.form_data(rows, **{f"category_{i}": C.VENUE, f"include_{i}": "on"})  # 입금인데 장소 대여
+        self.assertContains(self.admin.post(url, wrong_way), "입금에는 회비나 기타 수입만")
+        ok = self.admin.post(url, self.form_data(rows, **{f"include_{i}": "on", f"category_{i}": C.OTHER_INCOME}))
+        self.assertEqual(ok.status_code, 302)
+        self.assertEqual(Transaction.objects.count(), 7)  # 9건 중 금고 이동 2건 제외
+        self.assertEqual(Transaction.objects.get(member=self.kim, dues_month="2026-12").bank_ref[:5], "toss:")
+        bal = lambda: self.admin.get("/api/dashboard").json()["balance"]
+        self.assertEqual(bal(), 40000 * 4 + 3 - 125000 - 12000)  # 통장 잔액과 같은 계산 (금고 이동은 서로 상쇄)
+        again = self.proposals()  # 같은 파일을 다시 올리면 모두 '이미 넣음'
+        self.assertTrue(all(r["done"] for r in again if r["name"] not in ("모임 금고", "홍길동")))
+        self.assertContains(upload(), "이미 장부에 넣은 거래예요")
+        forced = self.form_data(again, **{f"include_{n}": "on" for n in range(len(again))}, **{f"done_{n}": "" for n in range(len(again))})
+        self.assertContains(self.admin.post(url, forced), "이미 장부에 넣은 거래예요")  # 숨은 칸을 바꿔도 두 번 안 들어간다
+        self.assertEqual(Transaction.objects.count(), 7)
+
+    def test_manual_dues_flagged(self):
+        Transaction.objects.create(category=C.DUES, amount=40000, member=self.kim, dues_month="2026-11")
+        p = next(x for x in self.proposals() if x["name"] == "김철수" and x["direction"] == "입금")
+        self.assertFalse(p["include"])
+        self.assertIn("손으로 이미", p["note"])
+
+    def test_staff_only(self):
+        c = client_for(make_member("plain"))
+        self.assertNotEqual(c.get("/club-admin/club/transaction/import/").status_code, 200)
+        self.assertNotEqual(c.get("/club-admin/disk/").status_code, 200)
+
+    def test_disk_page(self):
+        page = self.admin.get("/club-admin/disk/")
+        self.assertContains(page, "남은 용량")
+        self.assertContains(page, "CSV는 서버에 저장하지 않아요")
+        self.assertContains(self.admin.get("/club-admin/"), "/club-admin/disk/")

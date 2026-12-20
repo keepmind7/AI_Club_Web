@@ -1,0 +1,216 @@
+{% extends "admin/base_site.html" %}
+{% comment %}
+통장 내역 올리기 (TransactionAdmin.import_view, club/bankimport.py).
+1) 토스뱅크 거래내역 CSV를 끌어다 놓거나 골라 올린다  2) 위 요약(회비 낸 사람, 받은 회비, 쓴 돈, 통장 잔액)을 보고
+건마다 장부 구분·회원·대상 월을 고친다 (요약은 고칠 때마다 다시 계산)  3) 체크한 건을 한 번에 넣는다.
+행마다 카드로 보여 휴대폰에서도 옆으로 밀지 않는다.
+{% endcomment %}
+{% load admin_urls %}
+
+{% block breadcrumbs %}<div class="breadcrumbs">
+<a href="{% url 'admin:index' %}">관리 홈</a> › <a href="{% url 'admin:club_transaction_changelist' %}">장부 거래</a> › 통장 내역 올리기
+</div>{% endblock %}
+
+{% block extrastyle %}{{ block.super }}
+<style>
+.imp-help { max-width: 760px; line-height: 1.6; }
+.imp-help ol { padding-left: 20px; }
+.imp-upload { margin: 16px 0 24px; max-width: 760px; }
+.imp-drop { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 150px; padding: 20px;
+  border: 2px dashed #A9AFBA; border-radius: 14px; background: #FAFBFC; text-align: center; cursor: pointer; box-sizing: border-box; }
+.imp-drop:hover, .imp-drop.over { border-color: #2E6B45; background: #EEF6F0; }
+.imp-drop input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.imp-drop:focus-within { outline: 2px solid #2E6B45; outline-offset: 2px; }
+.imp-drop b { font-size: 1rem; color: #16181D; } .imp-drop span { color: #5B6270; font-size: 0.8125rem; }
+.imp-upload .imp-error { display: block; margin-top: 8px; }
+.imp-bar .button { padding: 10px 16px; font-size: 0.875rem; }
+.imp-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; max-width: 960px; margin: 6px 0 10px; }
+.imp-stat { border: 1px solid #D5D8DE; border-radius: 12px; padding: 12px 14px; background: #fff; }
+.imp-stat small { display: block; color: #5B6270; font-size: 0.75rem; }
+.imp-stat strong { display: block; margin-top: 4px; font-size: 1.25rem; font-variant-numeric: tabular-nums; color: #16181D; }
+.imp-stat strong.in { color: #2E6B45; } .imp-stat strong.out { color: #B42318; }
+.imp-detail { max-width: 960px; margin: 0 0 8px; border: 1px solid #D5D8DE; border-radius: 12px; background: #fff; }
+.imp-detail summary { padding: 10px 14px; min-height: 24px; cursor: pointer; font-weight: 600; }
+.imp-detail ul { margin: 0; padding: 0 14px 10px 32px; } .imp-detail li { padding: 3px 0; font-variant-numeric: tabular-nums; }
+.imp-detail .sub { color: #5B6270; font-size: 0.8125rem; }
+.imp-basis { max-width: 960px; color: #5B6270; font-size: 0.8125rem; margin: 0 0 16px; }
+.imp-error { color: #B42318; font-weight: 600; }
+.imp-summary { margin: 8px 0 14px; color: #3A3F4A; }
+.imp-list { display: flex; flex-direction: column; gap: 8px; max-width: 960px; }
+.imp-row { border: 1px solid #D5D8DE; border-radius: 12px; padding: 10px 14px; background: #fff; }
+.imp-row.off { background: #F4F5F7; opacity: 0.75; }
+.imp-row.has-error { border-color: #B42318; background: #FDECEA; }
+.imp-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.imp-top label.pick { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-weight: 600; cursor: pointer; }
+.imp-top input[type=checkbox] { width: 22px; height: 22px; margin: 0; }
+.imp-amt { font-weight: 700; font-variant-numeric: tabular-nums; }
+.imp-amt.in { color: #2E6B45; } .imp-amt.out { color: #B42318; }
+.imp-who { color: #16181D; } .imp-when, .imp-bankmemo { color: #5B6270; font-size: 0.8125rem; }
+.imp-fields { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-top: 8px; }
+.imp-fields label[hidden] { display: none; }
+.imp-fields label { display: flex; flex-direction: column; gap: 3px; font-size: 0.75rem; color: #5B6270; }
+.imp-fields select, .imp-fields input { min-height: 36px; }
+.imp-fields .memo input { width: 16em; }
+.imp-note { margin-top: 6px; font-size: 0.8125rem; color: #8F1C13; }
+.imp-row.off .imp-note { color: #5B6270; }
+.imp-bar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; padding: 12px 14px;
+  background: #fff; border: 1px solid #D5D8DE; border-radius: 12px; box-shadow: 0 -4px 16px rgba(22,24,29,0.08); max-width: 960px; box-sizing: border-box; }
+@media (max-width: 767px) {
+  .imp-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .imp-fields label, .imp-fields .memo input { width: 100%; }
+  .imp-fields select, .imp-fields input { font-size: 16px; min-height: 40px; width: 100%; box-sizing: border-box; }
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+{% if not rows %}
+  <div class="imp-help">
+    <p>토스뱅크 모임통장의 거래내역을 올리면, 건마다 장부 구분을 미리 골라 보여 줘요. 확인하고 고친 뒤 한 번에 넣어요.</p>
+    <ol>
+      <li>토스 앱에서 모임통장 거래내역서를 <b>엑셀</b>로 받아요 (비밀번호가 걸려 나와요).</li>
+      <li>PC에서 <code>scripts/toss_xlsx_to_csv.py</code>로 비밀번호를 풀어 CSV로 바꿔요 (README '통장 내역 올리기').</li>
+      <li>그 CSV 파일을 아래에 올려요. 같은 기간을 다시 올려도 이미 넣은 거래는 두 번 들어가지 않아요.</li>
+    </ol>
+  </div>
+  <form method="post" enctype="multipart/form-data" class="imp-upload" id="imp-upload">{% csrf_token %}
+    <label class="imp-drop" id="imp-drop">
+      <input type="file" name="file" accept=".csv,text/csv" required aria-describedby="imp-drop-hint">
+      <b>CSV 파일을 여기로 끌어다 놓거나, 눌러서 고르세요</b>
+      <span id="imp-drop-hint">올리면 바로 요약과 미리보기가 나와요. 아직 장부에는 들어가지 않아요.</span>
+    </label>
+    {% if upload_error %}<span class="imp-error" role="alert">{{ upload_error }}</span>{% endif %}
+  </form>
+  <script>
+  /* 파일을 고르거나 끌어다 놓으면 바로 올린다 */
+  (() => {
+    const form = document.getElementById('imp-upload'), drop = document.getElementById('imp-drop'), input = drop.querySelector('input');
+    const send = () => { if (input.files.length) { drop.querySelector('b').textContent = input.files[0].name + ' 올리는 중…'; form.submit(); } };
+    input.addEventListener('change', send);
+    ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+    ['dragleave', 'dragend'].forEach((t) => drop.addEventListener(t, () => drop.classList.remove('over')));
+    drop.addEventListener('drop', (e) => {
+      e.preventDefault(); drop.classList.remove('over');
+      if (e.dataTransfer.files.length) { input.files = e.dataTransfer.files; send(); }
+    });
+  })();
+  </script>
+{% else %}
+  <form method="post" id="imp-form">{% csrf_token %}
+  <input type="hidden" name="confirm" value="1"><input type="hidden" name="count" value="{{ rows|length }}">
+  <input type="hidden" name="statement_start" value="{{ statement.start }}"><input type="hidden" name="statement_end" value="{{ statement.end }}">
+  <input type="hidden" name="statement_balance" value="{{ statement.balance }}">
+  <div class="imp-stats" aria-live="polite">
+    <div class="imp-stat"><small>회비 낸 사람</small><strong id="sum-people">0명</strong></div>
+    <div class="imp-stat"><small>받은 회비</small><strong class="in" id="sum-dues">0원</strong></div>
+    <div class="imp-stat"><small>쓴 돈</small><strong class="out" id="sum-spent">0원</strong></div>
+    <div class="imp-stat"><small>통장 잔액{% if statement.end %} ({{ statement.end }}){% endif %}</small>
+      <strong id="sum-left">{% if statement.balance != "" %}{{ statement.balance|floatformat:"0g" }}원{% else %}-{% endif %}</strong></div>
+  </div>
+  <details class="imp-detail"><summary>회비 낸 사람 <span id="sum-people-n">0</span>명 보기</summary><ul id="sum-people-list"></ul></details>
+  <details class="imp-detail"><summary>쓴 돈 <span id="sum-spent-n">0</span>건 보기</summary><ul id="sum-spent-list"></ul></details>
+  <p class="imp-basis">{% if statement.start %}{{ statement.start }} ~ {{ statement.end }} 거래내역서 기준. {% endif %}받은 회비·쓴 돈은 체크한 건과 이미 장부에 넣은 건을 더해요 (체크를 풀거나 구분을 바꾸면 바로 다시 계산).
+    통장 잔액은 거래내역서의 마지막 잔액이라, 모임 금고로 옮긴 돈은 빠져 있어요.</p>
+  <p class="imp-summary">거래 {{ rows|length }}건. 체크한 건만 장부에 들어가요. 이름이 맞는 회원은 미리 골라 두었어요.
+    {% if errors %}<br><span class="imp-error" role="alert">빨간 건을 고친 뒤 다시 눌러 주세요. 아직 아무것도 넣지 않았어요.</span>{% endif %}</p>
+  <div class="imp-list">
+  {% for r in rows %}
+    <div class="imp-row{% if not r.include or r.done %} off{% endif %}{% if r.i in errors or forloop.counter0 in errors %} has-error{% endif %}" data-direction="{{ r.direction }}"
+      data-done="{% if r.done %}1{% endif %}" data-name="{{ r.name }}" data-memo="{{ r.memo }}" data-date="{{ r.date|stringformat:'s' }}">
+      {% with i=forloop.counter0 %}
+      <input type="hidden" name="ref_{{ i }}" value="{{ r.ref }}"><input type="hidden" name="date_{{ i }}" value="{{ r.date|stringformat:'s' }}">
+      <input type="hidden" name="time_{{ i }}" value="{{ r.time }}"><input type="hidden" name="amount_{{ i }}" value="{{ r.amount }}">
+      <input type="hidden" name="direction_{{ i }}" value="{{ r.direction }}"><input type="hidden" name="name_{{ i }}" value="{{ r.name }}">
+      <input type="hidden" name="bank_memo_{{ i }}" value="{{ r.bank_memo }}"><input type="hidden" name="note_{{ i }}" value="{{ r.note }}">
+      <input type="hidden" name="done_{{ i }}" value="{% if r.done %}1{% endif %}">
+      {% if r.done %}<input type="hidden" name="category_{{ i }}" value="{{ r.category }}" class="cat">
+      <input type="hidden" name="member_name_{{ i }}" value="{{ r.member_name }}"><input type="hidden" name="dues_month_{{ i }}" value="{{ r.dues_month }}">{% endif %}
+      <div class="imp-top">
+        <label class="pick"><input type="checkbox" name="include_{{ i }}"{% if r.include and not r.done %} checked{% endif %}{% if r.done %} disabled{% endif %}>
+          <span class="imp-amt {% if r.direction == '입금' %}in">+{% else %}out">−{% endif %}{{ r.amount|floatformat:"0g" }}원</span></label>
+        <span class="imp-who">{{ r.name }}</span>
+        <span class="imp-when">{{ r.date|stringformat:'s' }} {{ r.time }} · {{ r.direction }}</span>
+        {% if r.bank_memo %}<span class="imp-bankmemo">메모: {{ r.bank_memo }}</span>{% endif %}
+      </div>
+      {% if not r.done %}
+      <div class="imp-fields">
+        <label>구분<select name="category_{{ i }}" class="cat">
+          {% for value, label in categories %}<option value="{{ value }}"{% if value == r.category %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select></label>
+        <label class="for-dues">회원<select name="member_{{ i }}"><option value="">-- 회원 고르기 --</option>
+          {% for m in members %}<option value="{{ m.id }}" data-name="{{ m.name }}"{% if m.id == r.member_id %} selected{% endif %}>{{ m.name }}{% if m.status != "active" %} ({{ m.get_status_display }}){% endif %}</option>{% endfor %}
+        </select></label>
+        <label class="for-dues">회비 대상 월<input type="month" name="dues_month_{{ i }}" value="{{ r.dues_month }}"></label>
+        <label class="memo">메모<input type="text" name="memo_{{ i }}" value="{{ r.memo }}" maxlength="200"></label>
+      </div>
+      {% endif %}
+      {% for k, msg in errors.items %}{% if k == r.i %}<p class="imp-note" role="alert">{{ msg }}</p>{% endif %}{% endfor %}
+      {% if r.note %}<p class="imp-note">{{ r.note }}</p>{% endif %}
+      {% endwith %}
+    </div>
+  {% endfor %}
+  </div>
+  <div class="imp-bar">
+    <button type="submit" class="button default" id="imp-save">체크한 건 장부에 넣기</button>
+    <a href="{% url 'admin:club_transaction_import' %}">다른 파일 올리기</a>
+  </div>
+  </form>
+  <script>
+  /* 회비가 아니면 회원·대상 월 칸을 숨기고, 위 요약과 버튼의 건수·합계를 다시 계산한다.
+     요약은 체크한 건 + 이미 장부에 넣은 건 기준. 회비 낸 사람은 회원(없으면 입금자명)으로 묶는다. */
+  (() => {
+    const form = document.getElementById('imp-form');
+    const won = (n) => n.toLocaleString('ko-KR') + '원';
+    const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const month = (v) => (v ? Number(v.slice(5)) + '월' : '');
+    function sync() {
+      let n = 0, sum = 0, dues = 0, spentSum = 0;
+      const people = new Map(), spent = [];
+      form.querySelectorAll('.imp-row').forEach((row) => {
+        const cat = row.querySelector('.cat');
+        row.querySelectorAll('.for-dues').forEach((el) => { el.hidden = cat && cat.value !== 'dues'; });
+        const box = row.querySelector('input[type=checkbox]');
+        const done = row.dataset.done === '1';
+        row.classList.toggle('off', !box.checked);
+        const amt = Number(row.querySelector('input[name^=amount_]').value);
+        if (box.checked) {
+          n += 1;
+          sum += row.dataset.direction === '입금' ? amt : -amt;
+        }
+        if (!box.checked && !done) return;
+        if (row.dataset.direction === '입금' && cat && cat.value === 'dues') {
+          const picked = row.querySelector('select[name^=member_] option:checked');
+          const who = (picked && picked.dataset.name) || (row.querySelector('input[name^=member_name_]') || {}).value || row.dataset.name;
+          const p = people.get(who) || { amt: 0, months: [] };
+          p.amt += amt;
+          const m = month((row.querySelector('input[name^=dues_month_]') || {}).value);
+          if (m && !p.months.includes(m)) p.months.push(m);
+          people.set(who, p);
+          dues += amt;
+        } else if (row.dataset.direction === '출금') {
+          spentSum += amt;
+          const memo = (row.querySelector('input[name^=memo_]') || {}).value || row.dataset.memo || row.dataset.name;
+          spent.push(`<li>${won(amt)} <span class="sub">${esc(row.dataset.date)} · ${esc(memo)}</span></li>`);
+        }
+      });
+      const names = [...people.keys()].sort((a, b) => a.localeCompare(b, 'ko'));
+      document.getElementById('sum-people').textContent = names.length + '명';
+      document.getElementById('sum-people-n').textContent = names.length;
+      document.getElementById('sum-people-list').innerHTML = names.map((k) => {
+        const p = people.get(k);
+        return `<li>${esc(k)} ${won(p.amt)}${p.months.length ? ` <span class="sub">${p.months.join(', ')}</span>` : ''}</li>`;
+      }).join('') || '<li class="sub">아직 없어요</li>';
+      document.getElementById('sum-dues').textContent = won(dues);
+      document.getElementById('sum-spent').textContent = won(spentSum);
+      document.getElementById('sum-spent-n').textContent = spent.length;
+      document.getElementById('sum-spent-list').innerHTML = spent.join('') || '<li class="sub">아직 없어요</li>';
+      document.getElementById('imp-save').textContent = n ? `체크한 ${n}건 장부에 넣기 (합계 ${sum < 0 ? '−' : '+'}${won(Math.abs(sum))})` : '체크한 건 장부에 넣기';
+    }
+    form.addEventListener('change', sync);
+    sync();
+  })();
+  </script>
+{% endif %}
+</div>
+{% endblock %}

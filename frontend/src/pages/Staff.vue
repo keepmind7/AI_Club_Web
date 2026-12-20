@@ -20,6 +20,8 @@ const admin = [
   { href: '/club-admin/auth/user/', title: '회원 · 계정', sub: '발급, 비밀번호 초기화' },
   { href: '/club-admin/club/sharedaccount/', title: '공유 계정', sub: '등록, 회원 배정' },
   { href: '/club-admin/club/post/', title: '게시판 관리', sub: '글 · 댓글 삭제' },
+  { href: '/club-admin/club/transaction/import/', title: '통장 내역 올리기', sub: '토스 거래내역 CSV' },
+  { href: '/club-admin/disk/', title: '서버 디스크', sub: '남은 용량 보기' },
 ]
 </script>
 

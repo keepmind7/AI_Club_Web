@@ -125,10 +125,13 @@ class Transaction(models.Model):
     )
     memo = models.CharField("메모", max_length=200, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, editable=False, verbose_name="입력자")
+    # 통장 내역 올리기로 넣은 거래의 표시 (bankimport.row_ref). 같은 내역을 다시 올려도 두 번 들어가지 않게 한다. 손으로 넣은 거래는 빈칸
+    bank_ref = models.CharField("통장 내역 표시", max_length=64, blank=True, editable=False)
 
     class Meta:
         verbose_name = verbose_name_plural = "장부 거래"
         ordering = ["-date", "-id"]
+        constraints = [models.UniqueConstraint(fields=["bank_ref"], condition=~models.Q(bank_ref=""), name="unique_bank_ref")]
 
     def __str__(self):
         return f"{self.date} {self.get_category_display()} {self.amount:,}원"

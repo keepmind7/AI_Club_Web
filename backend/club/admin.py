@@ -1,3 +1,6 @@
+import shutil
+from datetime import datetime
+
 from django import forms
 from django.conf import settings
 from django.apps import apps
@@ -6,14 +9,18 @@ from django.contrib.admin.widgets import FilteredSelectMultiple
 from django.contrib.auth.admin import UserAdmin
 from django.contrib.auth.forms import AdminPasswordChangeForm, UserCreationForm
 from django.contrib.auth.models import Group, User
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
+from django.template.response import TemplateResponse
+from django.urls import path
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.http import urlencode
 
-from . import ledger
+from . import bankimport, ledger
 from .models import Announcement, ClubSetting, Comment, Event, Member, Post, Registration, SharedAccount, Transaction
 
 # 화면 색·문구 틀은 backend/templates/admin/ 에서 바꾼다. 여기서는 이름과 메뉴만.
@@ -57,6 +64,29 @@ def index(request, extra_context=None):
 
 
 admin.site.index = index
+
+
+def disk_view(request):
+    """서버 디스크 (관리 홈 카드, 회원 앱 운영 탭에서 연다). 남은 용량과 이 앱이 쓰는 파일(DB, 백업)을 보인다.
+    data 폴더가 서버 디스크에 연결돼 있어(docker-compose.yml) 그 디스크 전체 용량이 보인다.
+    올린 통장 CSV는 메모리에서 읽고 버려 저장하지 않으므로 목록이 없다."""
+    data_dir = settings.DB_PATH.parent
+    usage = shutil.disk_usage(data_dir)
+    size = lambda p: p.stat().st_size if p.exists() else 0
+    db = settings.DB_PATH
+    db_size = sum(size(db.with_name(db.name + ext)) for ext in ("", "-wal", "-shm"))
+    backups = sorted((data_dir / "backups").glob("*.sqlite3"), reverse=True) if (data_dir / "backups").is_dir() else []
+    backups = [{"name": b.name, "size": size(b), "when": datetime.fromtimestamp(b.stat().st_mtime)} for b in backups]
+    context = {**admin.site.each_context(request), "title": "서버 디스크",
+               "total": usage.total, "used": usage.used, "free": usage.free,
+               "used_pct": round(usage.used * 100 / usage.total) if usage.total else 0,
+               "low": usage.free < usage.total * 0.1, "db_size": db_size,
+               "backups": backups, "backups_size": sum(b["size"] for b in backups)}
+    return TemplateResponse(request, "admin/disk.html", context)
+
+
+_site_urls = admin.site.get_urls
+admin.site.get_urls = lambda: [path("disk/", admin.site.admin_view(disk_view), name="disk")] + _site_urls()
 
 
 def login(request, extra_context=None):
@@ -443,6 +473,94 @@ class TransactionAdmin(admin.ModelAdmin):
     @admin.display(description="금액", ordering="amount")
     def amount_text(self, obj):
         return won(obj.amount)
+
+    # ---- 통장 내역 올리기: CSV 올리기 → 미리보기에서 고치기 → 한 번에 넣기 (club/bankimport.py) ----
+
+    def get_urls(self):
+        view = self.admin_site.admin_view(self.import_view)
+        return [path("import/", view, name="club_transaction_import"), *super().get_urls()]
+
+    def import_view(self, request):
+        context = {**self.admin_site.each_context(request), "opts": self.model._meta, "title": "통장 내역 올리기",
+                   "categories": Transaction.Category.choices,
+                   "members": Member.objects.order_by("name")}
+        if request.method == "POST" and "confirm" in request.POST:
+            rows = self.posted_rows(request.POST)
+            saved, errors = self.save_rows(request, rows)
+            if not errors:
+                skipped = len(rows) - saved
+                self.message_user(request, f"{saved}건을 장부에 넣었어요." + (f" {skipped}건은 건너뛰었어요." if skipped else ""))
+                return redirect("admin:club_transaction_changelist")
+            statement = {k: request.POST.get(f"statement_{k}", "") for k in ("start", "end", "balance")}
+            return TemplateResponse(request, "admin/club/transaction/import.html",
+                                    {**context, "rows": rows, "errors": errors, "statement": statement})
+        if request.method == "POST":
+            upload = request.FILES.get("file")
+            if upload is None:
+                return TemplateResponse(request, "admin/club/transaction/import.html", {**context, "upload_error": "파일을 골라 주세요."})
+            if upload.size > 2 * 1024 * 1024:
+                return TemplateResponse(request, "admin/club/transaction/import.html", {**context, "upload_error": "파일이 너무 커요 (2MB까지). 기간을 나눠서 받아 주세요."})
+            try:
+                parsed = bankimport.read_rows(bankimport.decode(upload.read()))
+            except bankimport.ImportError_ as e:
+                return TemplateResponse(request, "admin/club/transaction/import.html", {**context, "upload_error": str(e)})
+            first = min(parsed, key=lambda r: r["when"])
+            last = max(parsed, key=lambda r: r["when"])
+            statement = {"start": f"{first['when']:%Y-%m-%d}", "end": f"{last['when']:%Y-%m-%d}",
+                         "balance": "" if last["balance"] is None else last["balance"]}
+            return TemplateResponse(request, "admin/club/transaction/import.html",
+                                    {**context, "rows": bankimport.propose(parsed), "statement": statement})
+        return TemplateResponse(request, "admin/club/transaction/import.html", context)
+
+    @staticmethod
+    def posted_rows(post):
+        """미리보기에서 고친 값. 원래 값(거래일·금액·방향·표시)은 숨은 칸으로 다시 받는다."""
+        rows = []
+        for i in range(min(int(post.get("count", 0) or 0), 2000)):
+            g = lambda k: post.get(f"{k}_{i}", "").strip()
+            rows.append({"i": i, "ref": g("ref"), "date": g("date"), "time": g("time"), "amount": g("amount"),
+                         "direction": g("direction"), "name": g("name"), "bank_memo": g("bank_memo"),
+                         "include": post.get(f"include_{i}") == "on", "category": g("category"),
+                         "member_id": int(g("member")) if g("member").isdigit() else "", "member_name": g("member_name"),
+                         "dues_month": g("dues_month"),
+                         "memo": g("memo"), "note": g("note"), "done": g("done") == "1"})
+        return rows
+
+    @staticmethod
+    def save_rows(request, rows):
+        """체크한 행을 한 번에 넣는다. 한 건이라도 안 되면 아무것도 넣지 않고 {행 번호: 오류}를 돌려준다."""
+        errors, objs = {}, []
+        for r in rows:
+            if not r["include"] or r["done"]:
+                continue
+            income = r["direction"] == "입금"
+            if not r["ref"].startswith("toss:") or len(r["ref"]) > 64 or not r["amount"].isdigit():
+                errors[r["i"]] = "파일을 다시 올려 주세요."
+                continue
+            if r["category"] not in (Transaction.INCOME if income else Transaction.EXPENSES):
+                errors[r["i"]] = f"{r['direction']}에는 {'회비나 기타 수입' if income else '장소 대여나 기타 지출'}만 고를 수 있어요."
+                continue
+            obj = Transaction(date=r["date"], category=r["category"], amount=int(r["amount"]), member_id=r["member_id"] or None,
+                              dues_month=r["dues_month"], memo=r["memo"][:200], created_by=request.user, bank_ref=r["ref"])
+            try:
+                obj.full_clean()
+            except ValidationError as e:
+                msgs = e.message_dict
+                if "__all__" in msgs and any("bank_ref" in m or "통장 내역" in m for m in msgs["__all__"]):
+                    errors[r["i"]] = "이미 장부에 넣은 거래예요. 체크를 풀어 주세요."
+                else:
+                    labels = {f.name: f.verbose_name for f in Transaction._meta.fields}
+                    errors[r["i"]] = " ".join(f"{labels.get(k, '')} {' '.join(v)}".strip() for k, v in msgs.items())
+                continue
+            objs.append(obj)
+        if errors:
+            return 0, errors
+        try:
+            with transaction.atomic():  # 그사이 다른 운영진이 같은 내역을 넣었으면 고유 제약에 걸려 모두 취소
+                Transaction.objects.bulk_create(objs)
+        except IntegrityError:
+            return 0, {r["i"]: "그사이 다른 운영진이 넣었을 수 있어요. 파일을 다시 올려 주세요." for r in rows if r["include"]}
+        return len(objs), {}
 
     @admin.display(description="입력자", ordering="created_by__member__name")
     def creator(self, obj):

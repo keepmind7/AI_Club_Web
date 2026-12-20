@@ -1,0 +1,50 @@
+{% extends "admin/base_site.html" %}
+{% comment %}서버 디스크 (club/admin.py disk_view). 남은 용량과 이 앱이 쓰는 파일 크기.{% endcomment %}
+
+{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">관리 홈</a> › 서버 디스크</div>{% endblock %}
+
+{% block extrastyle %}{{ block.super }}
+<style>
+.disk { max-width: 760px; display: flex; flex-direction: column; gap: 14px; }
+.disk-card { border: 1px solid #D5D8DE; border-radius: 12px; padding: 14px 16px; background: #fff; }
+.disk-card h2 { margin: 0 0 8px; font-size: 0.875rem; color: #16181D; background: none; padding: 0; text-transform: none; }
+.disk-free { font-size: 1.75rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.disk-free.low { color: #B42318; }
+.disk-bar { height: 12px; border-radius: 6px; background: #E6E8EC; overflow: hidden; margin: 8px 0 6px; }
+.disk-bar span { display: block; height: 100%; background: #2E6B45; }
+.disk-bar.low span { background: #B42318; }
+.disk-sub { color: #5B6270; font-size: 0.8125rem; line-height: 1.6; }
+.disk table { width: 100%; } .disk td { font-variant-numeric: tabular-nums; }
+.disk code { white-space: pre-wrap; word-break: break-all; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="content-main" class="disk">
+  <section class="disk-card" aria-labelledby="d-free">
+    <h2 id="d-free">남은 용량</h2>
+    <div class="disk-free{% if low %} low{% endif %}">{{ free|filesizeformat }}</div>
+    <div class="disk-bar{% if low %} low{% endif %}" role="img" aria-label="{{ used_pct }}% 사용 중"><span style="width: {{ used_pct }}%"></span></div>
+    <div class="disk-sub">전체 {{ total|filesizeformat }} 중 {{ used|filesizeformat }} 사용 ({{ used_pct }}%)
+      {% if low %}<br><b style="color:#B42318">남은 용량이 10% 아래예요. 아래 '공간 비우기'를 해 주세요.</b>{% endif %}</div>
+  </section>
+
+  <section class="disk-card" aria-labelledby="d-app">
+    <h2 id="d-app">이 앱이 쓰는 파일</h2>
+    <table>
+      <tr><td>DB (회원·장부·게시판 전부)</td><td style="text-align:right">{{ db_size|filesizeformat }}</td></tr>
+      <tr><td>백업 {{ backups|length }}개 (최근 7개만 남아요)</td><td style="text-align:right">{{ backups_size|filesizeformat }}</td></tr>
+      {% for b in backups %}<tr><td class="disk-sub">&nbsp;&nbsp;{{ b.name }} · {{ b.when|date:"Y-m-d H:i" }}</td><td class="disk-sub" style="text-align:right">{{ b.size|filesizeformat }}</td></tr>{% endfor %}
+    </table>
+    <p class="disk-sub">통장 내역 올리기로 올린 CSV는 서버에 저장하지 않아요. 읽어서 미리보기를 만든 뒤 바로 버려서, 지울 파일이 남지 않아요.
+      장부에 넣은 거래 줄만 DB에 들어가요.</p>
+  </section>
+
+  <section class="disk-card" aria-labelledby="d-clean">
+    <h2 id="d-clean">공간 비우기</h2>
+    <p class="disk-sub">디스크를 가장 많이 차지하는 건 업데이트할 때마다 남는 예전 프로그램 이미지예요. 이 화면에서는 지울 수 없고,
+      서버에 SSH로 접속해 아래를 실행하면 지워져요. 회원·장부 데이터는 그대로예요.</p>
+    <code>cd club &amp;&amp; docker image prune -f &amp;&amp; docker system df</code>
+  </section>
+</div>
+{% endblock %}
